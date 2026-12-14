@@ -230,7 +230,10 @@ class SourceSpec:
         def substitute(match):
             name = match.group(1).lower()
             if name in lookup:
-                return str(lookup[name])
+                value = lookup[name]
+                if name.endswith("_token") and not str(value or "").strip():
+                    return match.group(0)
+                return str(value)
             return match.group(0)
 
         url = re.sub(r"\{(\w+)\}", substitute, url)
