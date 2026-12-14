@@ -1,0 +1,72 @@
+{
+  "mail_inbox": {
+    "title": "📬 Почта (входящие)",
+    "desc": "Собирается автоматически через стриминг-воркер",
+    "type": "scraper",
+    "args": [
+      "--only",
+      "mail_inbox"
+    ],
+    "enabled": false,
+    "interval": 60,
+    "last_run": null,
+    "last_result": null
+  },
+  "redcat_full": {
+    "title": "📊 Данные RedCat",
+    "desc": "Полный сбор по всем источникам",
+    "type": "scraper",
+    "args": [],
+    "enabled": false,
+    "interval": 720,
+    "last_run": null,
+    "last_result": null
+  },
+  "tasks_rules": {
+    "title": "📋 Правила задач",
+    "desc": "Применение правил авто-задач к новым письмам",
+    "type": "internal",
+    "func": "tasks_rules",
+    "enabled": true,
+    "interval": 60,
+    "last_run": "2026-12-07T06:42:20",
+    "last_result": {
+      "created": 0,
+      "commented": 0,
+      "scanned": 7,
+      "threads": 4,
+      "rules": 12,
+      "per_rule": {}
+    }
+  },
+  "alerts": {
+    "title": "🔔 Правила оповещений",
+    "desc": "Проверка правил «сообщите, если» из раздела «Оповещения»",
+    "type": "internal",
+    "func": "alerts",
+    "enabled": true,
+    "interval": 15,
+    "last_run": "2026-12-07T07:22:53",
+    "last_result": {
+      "checked": 0,
+      "counts": {
+        "ok": 0,
+        "fired": 0,
+        "empty": 0,
+        "broken": 0
+      },
+      "results": [],
+      "skipped": 0
+    }
+  },
+  "scan_sources": {
+    "title": "🌊 Сканер источников",
+    "desc": "Проверка всех источников без записи в базы",
+    "type": "scan",
+    "enabled": false,
+    "interval": 1440,
+    "cron": "0 8 * * *",
+    "last_run": null,
+    "last_result": null
+  }
+}

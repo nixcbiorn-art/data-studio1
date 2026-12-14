@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from datetime import datetime
 from redcat.bot.tg_api import _api_call, _html_escape, _reply, edit_message_text, send_document
@@ -14,6 +15,16 @@ from redcat.bot.tg_reports import _diff_reports, _filter_cards, _find_in_report,
 from redcat.bot.tg_scraper_ctl import _scraper_start, _scraper_status_text
 from redcat.bot.tg_settings import _list_known_sources, _load_settings, _settings_keyboard, _settings_text, _settings_to_args
 from redcat.bot.tg_ui import HELP_TEXT, _build_inline_from_cards, main_keyboard
+
+def _echo_result(token: str, chat_id: str, ok: bool, msg: str) -> None:
+    """Служебный ответ bot_users: msg повторяет введённый аргумент дословно.
+
+    Без _html_escape Telegram не может разобрать разметку (400 Can't parse
+    entities) и весь ответ теряется молча — пользователь жмёт команду и не
+    получает ничего. Поэтому экранируем чужую часть строки.
+    """
+    _reply(token, chat_id, ("✅ " if ok else "❌ ") + _html_escape(msg))
+
 
 def handle_command(token: str, chat_id: str, text: str,
                    role: str = "viewer") -> None:
@@ -65,6 +76,37 @@ def handle_command(token: str, chat_id: str, text: str,
     args = (m.group(2) or "").split()
     LOG.debug("разобрано: cmd=%r args=%r", cmd, args)
 
+    # Права по роли. Раньше этот шаг нигде не вызывался, и любой
+    # пользователь из bot_users (в т.ч. viewer) мог выполнить /run,
+    # /settings, /add_user, /set_role и прочие админские команды —
+    # эскалация привилегий. can_run сверяет команду с набором прав роли.
+    if bot_users is not None:
+        _allowed, _reason = bot_users.can_run(chat_id, cmd)
+        if not _allowed:
+            LOG.warning("отказ в правах: %s (роль %s) запросил %s: %s",
+                        chat_id, role, cmd, _reason)
+            _reply(token, chat_id,
+                   f"⛔ Недостаточно прав для команды <code>{cmd}</code>. "
+                   f"Ваша роль: <b>{role}</b>.",
+                   reply_markup=main_keyboard(role))
+            return
+
+    # ── Почтовые команды (patch_mail_bot_buttons.py) ──
+    # handle_mail_command возвращает (text, keyboard) или (text, None).
+    try:
+        from redcat.bot.mail_bot import MAIL_COMMANDS, handle_mail_command
+        if cmd in MAIL_COMMANDS:
+            _mail_result = handle_mail_command(cmd, args, chat_id)
+            if _mail_result is not None:
+                if isinstance(_mail_result, tuple):
+                    _mtext, _mkb = _mail_result
+                    _reply(token, chat_id, _mtext, reply_markup=_mkb)
+                else:
+                    _reply(token, chat_id, _mail_result)
+                return
+    except ImportError:
+        pass
+
     if cmd in ("/start", "/help"):
         _reply(token, chat_id, HELP_TEXT, reply_markup=main_keyboard(role))
 
@@ -104,28 +146,20 @@ def handle_command(token: str, chat_id: str, text: str,
         _reply(token, chat_id, build_top_text(n), reply_markup=kb)
 
     elif cmd == "/report":
-        _reply(token, chat_id, "⏳ Запускаю сбор… Это может занять минуту.")
-        LOG.info("/report начат (chat_id=%s)", chat_id)
-        _t0 = time.time()
-        ok, md, csv, disc = run_export()
-        LOG.info("/report завершён: ok=%s, за %.1f сек",
-                 ok, time.time() - _t0)
-        if not ok:
-            err = tg_reports._LAST_EXPORT_ERROR or "(нет вывода)"
-            if len(err) > 3500:
-                err = err[-3500:]
+        # Сбор отчёта блокирующий (run_export ждёт export_problem_jc.py до
+        # 1800 сек). В цикле поллинга это вешает бота на всех остальных,
+        # поэтому уводим в отдельный поток (образец — _scraper_monitor).
+        # На один чат держим не больше одной фоновой задачи.
+        if not tg_common.bg_task_begin(chat_id):
             _reply(token, chat_id,
-                   "❌ <b>Не удалось построить отчёт.</b>\n\n"
-                   f"<pre>{_html_escape(err)}</pre>\n\n"
-                   f"Полный лог: <code>{_html_escape(EXPORT_LOG.name)}</code>")
+                   "⏳ Для этого чата уже выполняется задача (отчёт или "
+                   "HTML). Дождитесь результата — пришлю в этот чат.")
             return
-        if md:
-            send_document(token, chat_id, md, caption=build_report_caption(md))
-        if csv:
-            send_document(token, chat_id, csv, caption="Список проблем (CSV)")
-        if disc:
-            send_document(token, chat_id, disc, caption="Скидочные (CSV)")
-        _reply(token, chat_id, build_status_text(), reply_markup=main_keyboard(role))
+        _reply(token, chat_id,
+               "⏳ Задача запущена, результат пришлю в этот чат. "
+               "Это может занять несколько минут.")
+        threading.Thread(target=_report_task,
+                         args=(token, chat_id, role), daemon=True).start()
 
     elif cmd == "/diff":
         _reply(token, chat_id, _diff_reports())
@@ -296,29 +330,20 @@ def handle_command(token: str, chat_id: str, text: str,
                                f"❌ <code>{cfg['output'].name}</code> "
                                f"ещё не создан. Запусти /run.")
                 else:
-                    sent = _api_call(
-                        "sendMessage", token, chat_id=chat_id,
-                        text=f"⏳ Генерирую "
-                             f"<b>{_html_escape(cfg['title'])}</b>…",
-                        parse_mode="HTML")
-                    try:
-                        msg_id = sent["result"]["message_id"]
-                    except (TypeError, KeyError):
-                        msg_id = None
-                    ok, msg, path = _html_generate(sub)
-                    if not ok:
-                        if msg_id:
-                            edit_message_text(token, chat_id, msg_id, msg)
-                        else:
-                            _reply(token, chat_id, msg)
-                    else:
-                        if msg_id:
-                            edit_message_text(
-                                token, chat_id, msg_id,
-                                f"✅ Готово: "
-                                f"<code>{_html_escape(path.name)}</code>")
-                        send_document(token, chat_id, path,
-                                      caption=cfg["caption"])
+                    # Генерация HTML блокирующая (subprocess до 600 сек) —
+                    # уходим в поток, чтобы не вешать поллинг. Одна задача
+                    # на чат.
+                    if not tg_common.bg_task_begin(chat_id):
+                        _reply(token, chat_id,
+                               "⏳ Для этого чата уже выполняется задача "
+                               "(отчёт или HTML). Дождитесь результата.")
+                        return
+                    _reply(token, chat_id,
+                           f"⏳ Задача запущена (<b>{_html_escape(cfg['title'])}"
+                           f"</b>), результат пришлю в этот чат.")
+                    threading.Thread(target=_html_task,
+                                     args=(token, chat_id, sub),
+                                     daemon=True).start()
             else:
                 _reply(token, chat_id,
                        f"Неизвестный отчёт «{_html_escape(sub)}». "
@@ -403,14 +428,15 @@ def handle_command(token: str, chat_id: str, text: str,
         lines = ["<b>Приглашения</b>", ""]
         for inv in _invs[:30]:
             if inv["used_by"]:
-                status = f"✅ использован ({inv['used_by']})"
+                status = (f"✅ использован "
+                          f"({_html_escape(inv['used_by'])})")
             elif inv["expired"]:
                 status = "⌛ истёк"
             else:
                 status = "🟢 активен"
             lines.append(
-                f"• <code>{inv['code']}</code> — "
-                f"<b>{inv['role']}</b> — {status}")
+                f"• <code>{_html_escape(inv['code'])}</code> — "
+                f"<b>{_html_escape(inv['role'])}</b> — {status}")
         lines += ["", "Отозвать: <code>/revoke &lt;код&gt;</code>"]
         _reply(token, chat_id, "\n".join(lines))
 
@@ -419,7 +445,9 @@ def handle_command(token: str, chat_id: str, text: str,
             _reply(token, chat_id, "Формат: <code>/revoke &lt;код&gt;</code>")
             return
         ok, msg = bot_users.revoke_invite(args[0])
-        _reply(token, chat_id, ("✅ " if ok else "❌ ") + msg)
+        # msg повторяет введённый код дословно — без экранирования Telegram
+        # отклоняет весь ответ и пользователь не видит ничего.
+        _echo_result(token, chat_id, ok, msg)
 
     elif cmd == "/users":
         _users_text = "<b>Пользователи бота</b>\n\n"
@@ -454,7 +482,7 @@ def handle_command(token: str, chat_id: str, text: str,
         _cid = args[0]
         _role = args[1].lower() if len(args) > 1 else "viewer"
         ok, msg = bot_users.add_user(_cid, _role)
-        _reply(token, chat_id, ("✅ " if ok else "❌ ") + msg)
+        _echo_result(token, chat_id, ok, msg)
 
     elif cmd == "/remove_user":
         if not args:
@@ -462,7 +490,7 @@ def handle_command(token: str, chat_id: str, text: str,
                    "Формат: <code>/remove_user &lt;chat_id&gt;</code>")
             return
         ok, msg = bot_users.remove_user(args[0])
-        _reply(token, chat_id, ("✅ " if ok else "❌ ") + msg)
+        _echo_result(token, chat_id, ok, msg)
 
     elif cmd == "/set_role":
         if len(args) < 2:
@@ -471,8 +499,78 @@ def handle_command(token: str, chat_id: str, text: str,
                    "[viewer|admin]</code>")
             return
         ok, msg = bot_users.set_role(args[0], args[1].lower())
-        _reply(token, chat_id, ("✅ " if ok else "❌ ") + msg)
+        _echo_result(token, chat_id, ok, msg)
 
     else:
         _reply(token, chat_id,
                f"Неизвестная команда: {cmd}. /help — что я умею.")
+
+# ──────────────────────────────────────────────────────────────
+#  Фоновые задачи (/report, /html) — чтобы не вешать цикл поллинга
+# ──────────────────────────────────────────────────────────────
+def _report_task(token: str, chat_id: str, role: str) -> None:
+    """Сборка отчёта в отдельном потоке; результат — в тот же чат."""
+    try:
+        LOG.info("/report начат (chat_id=%s)", chat_id)
+        _t0 = time.time()
+        ok, md, csv, disc = run_export()
+        LOG.info("/report завершён: ok=%s, за %.1f сек",
+                 ok, time.time() - _t0)
+        if not ok:
+            err = tg_reports._LAST_EXPORT_ERROR or "(нет вывода)"
+            if len(err) > 3500:
+                err = err[-3500:]
+            _reply(token, chat_id,
+                   "❌ <b>Не удалось построить отчёт.</b>\n\n"
+                   f"<pre>{_html_escape(err)}</pre>\n\n"
+                   f"Полный лог: <code>{_html_escape(EXPORT_LOG.name)}</code>")
+            return
+        # Выдача файлов: молчаливо пропущенное вложение хуже честного
+        # «не отправил» — пользователь решит, что отчёт полный.
+        files = [(md, build_report_caption(md)) if md else None,
+                 (csv, "Список проблем (CSV)") if csv else None,
+                 (disc, "Скидочные (CSV)") if disc else None]
+        files = [f for f in files if f]
+        not_sent = []
+        for path, caption in files:
+            if not send_document(token, chat_id, path, caption=caption):
+                not_sent.append(path.name)
+        if not files:
+            _reply(token, chat_id,
+                   "⚠️ Экспорт отработал без ошибки, но файлов отчёта в "
+                   "<code>reports/</code> не нашёл — результат неполный. "
+                   "Проверь папку reports/ и повтори /report.")
+        elif not_sent:
+            _reply(token, chat_id,
+                   "⚠️ Отчёт построен, но не отправлен: "
+                   + ", ".join(f"<code>{_html_escape(n)}</code>"
+                               for n in not_sent)
+                   + " — файлы лежат в <code>reports/</code>.")
+        _reply(token, chat_id, build_status_text(),
+               reply_markup=main_keyboard(role))
+    except Exception as e:
+        LOG.exception("/report (фон): %s: %s",
+                      type(e).__name__, tg_common.sanitize_exc_text(str(e)))
+        _reply(token, chat_id,
+               f"❌ Ошибка при сборке отчёта: <code>{_html_escape(str(e))}</code>")
+    finally:
+        tg_common.bg_task_end(chat_id)
+
+def _html_task(token: str, chat_id: str, key: str) -> None:
+    """Генерация HTML-отчёта в отдельном потоке; результат — в тот же чат."""
+    try:
+        cfg = HTML_REPORTS[key]
+        ok, msg, path = _html_generate(key)
+        if not ok:
+            _reply(token, chat_id, msg)
+            return
+        _reply(token, chat_id,
+               f"✅ Готово: <code>{_html_escape(path.name)}</code>")
+        send_document(token, chat_id, path, caption=cfg["caption"])
+    except Exception as e:
+        LOG.exception("/html (фон): %s: %s",
+                      type(e).__name__, tg_common.sanitize_exc_text(str(e)))
+        _reply(token, chat_id,
+               f"❌ Ошибка генерации HTML: <code>{_html_escape(str(e))}</code>")
+    finally:
+        tg_common.bg_task_end(chat_id)

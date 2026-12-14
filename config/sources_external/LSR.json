@@ -99,9 +99,7 @@
   "track_fields": [
     "price",
     "discounted_price",
-    "deal_status",
-    "last_update_date",
-    "expire_date"
+    "deal_status"
   ],
   "positive_fields": [
     "price",

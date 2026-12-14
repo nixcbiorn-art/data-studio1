@@ -23,18 +23,64 @@ CONCURRENCY_CYCLE = [0, 2, 4, 8, 16]
 
 SENSITIVITY_CYCLE = [0.0, 2.5, 3.5, 5.0, 7.0]
 
+# tg_run_settings.json правят руками, а значения уходят в int()/float() и в
+# аргументы сборщика. молча падать на тексте нельзя — команда просто
+# проваливается без ответа. Поэтому приводим типы здесь, с понятным фолбэком.
+_TRUE_WORDS = {"1", "true", "yes", "y", "on", "+", "да"}
+_FALSE_WORDS = {"0", "false", "no", "n", "off", "-", "нет", ""}
+
+
+def _to_bool(value, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in _TRUE_WORDS:
+            return True
+        if s in _FALSE_WORDS:
+            return False
+    return default
+
+
+def _to_number(value, default, cast):
+    """Число из JSON/текста; мусор и отрицательное → default (сбор это не устроит)."""
+    try:
+        n = cast(value.strip()) if isinstance(value, str) else cast(value)
+    except (TypeError, ValueError):
+        return default
+    try:
+        if n < 0:
+            return default
+    except TypeError:
+        return default
+    return n
+
 def _load_settings() -> dict:
     if not RUN_SETTINGS_FILE.exists():
         return dict(DEFAULT_SETTINGS)
     try:
         data = json.loads(RUN_SETTINGS_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # ValueError покрывает и JSONDecodeError, и UnicodeDecodeError:
+        # битый файл — обычная ситуация после обрыва записи.
+        return dict(DEFAULT_SETTINGS)
+    if not isinstance(data, dict):
         return dict(DEFAULT_SETTINGS)
     out = dict(DEFAULT_SETTINGS)
     out.update({k: v for k, v in data.items() if k in DEFAULT_SETTINGS})
     if not isinstance(out.get("sources"), list):
         out["sources"] = list(DEFAULT_SETTINGS["sources"])
     out["sources"] = [str(s) for s in out["sources"] if s]
+    out["excel"] = _to_bool(out.get("excel"),
+                            DEFAULT_SETTINGS["excel"])
+    out["no_anomalies"] = _to_bool(out.get("no_anomalies"),
+                                   DEFAULT_SETTINGS["no_anomalies"])
+    out["concurrency"] = _to_number(out.get("concurrency"),
+                                    DEFAULT_SETTINGS["concurrency"], int)
+    out["sensitivity"] = _to_number(out.get("sensitivity"),
+                                    DEFAULT_SETTINGS["sensitivity"], float)
     return out
 
 def _save_settings(s: dict) -> None:

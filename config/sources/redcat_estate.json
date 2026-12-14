@@ -1,8 +1,33 @@
 [
   {
+    "key": "regions",
+    "enabled": false,
+    "title": "Регионы (справочник)",
+    "url": "https://api.redcat.ai/api/v1/estate/search/suggestions?indexes=region",
+    "data_path": [
+      "data"
+    ],
+    "page_size": 10000,
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "id",
+    "name_field": "name",
+    "group_fields": [
+      "type"
+    ],
+    "track_fields": [
+      "name"
+    ],
+    "required_fields": [
+      "id"
+    ],
+    "depends_on": []
+  },
+  {
     "key": "regulations",
+    "enabled": false,
     "title": "Регламенты",
-    "url": "https://api.redcat.ai/api/v1/estate/regulations?filter[status]=active&filter[region_id]={region_id}",
+    "url": "https://api.redcat.ai/api/v1/estate/regulations?filter[status]=active",
     "id_field": "id",
     "name_field": "housing_complex_name",
     "group_fields": [
@@ -16,12 +41,17 @@
     ],
     "required_fields": [
       "housing_complex_id"
+    ],
+    "unique_key": [
+      "id",
+      "housing_complex_id"
     ]
   },
   {
     "key": "tariffs",
+    "enabled": false,
     "title": "Тарифные карты",
-    "url": "https://api.redcat.ai/api/v1/estate/regulation_tariff_cards?filter[status]=active&filter[region_id]={region_id}",
+    "url": "https://api.redcat.ai/api/v1/estate/regulation_tariff_cards?filter[status]=active",
     "id_field": "id",
     "name_field": "housing_complex.name",
     "numeric_fields": [
@@ -37,12 +67,17 @@
       "max_percent",
       "payment_term",
       "provider.name"
+    ],
+    "unique_key": [
+      "id",
+      "housing_complex.id"
     ]
   },
   {
     "key": "housing_complexes",
+    "enabled": false,
     "title": "Жилые комплексы",
-    "url": "https://api.redcat.ai/api/v2/estate/housing_complexes?filter[country_id]={country_id}&filter[region_id]={region_id}&sort=created_at_desc&filter[active_in_admin]=true",
+    "url": "https://api.redcat.ai/api/v2/estate/housing_complexes?filter[country_id]={country_id}&sort=created_at_desc&filter[active_in_admin]=true",
     "id_field": "id",
     "name_field": "name",
     "group_fields": [
@@ -56,10 +91,65 @@
     ],
     "required_fields": [
       "name"
-    ]
+    ],
+    "split_param": "filter[region_id]",
+    "split_values_from": "regions",
+    "split_values_field": "id",
+    "split_values_extra": [
+      "20008234",
+      "20003956",
+      "20003959",
+      "20003992",
+      "20003969",
+      "20004005",
+      "20003960",
+      "20003979",
+      "20007660",
+      "20004007",
+      "20003990",
+      "20004012",
+      "20003958",
+      "20003971",
+      "20003965",
+      "20003982",
+      "20004020",
+      "20004027",
+      "20003966",
+      "20003993",
+      "20003964",
+      "20003962",
+      "20003961",
+      "20003963",
+      "20003977",
+      "20003978",
+      "20007859",
+      "20004009",
+      "20003991",
+      "20003973",
+      "20003985",
+      "20003989",
+      "20003997",
+      "20003988",
+      "20003980",
+      "20004028",
+      "20003972",
+      "20008228",
+      "20004018",
+      "20004017",
+      "20007991",
+      "20004030",
+      "20008236",
+      "20004008",
+      "20004011",
+      "20003967",
+      "20004034"
+    ],
+    "concurrency": 4,
+    "split_stamp_field": "region_id"
   },
   {
     "key": "apartments_estates",
+    "enabled": false,
     "title": "Корпуса ЖК (промежуточный)",
     "url": "https://api.redcat.ai/api/v1/estate/housing_complexes/show-apartments-data",
     "split_url_template": "https://api.redcat.ai/api/v1/estate/housing_complexes/show-apartments-data/{value}?filter[region_id]={region_id}",
@@ -93,6 +183,7 @@
   },
   {
     "key": "apartments",
+    "enabled": false,
     "title": "Квартиры и лоты",
     "url": "https://api.redcat.ai/api/v1/estate/apartments/fast",
     "split_param": "filter[estate_id]",
@@ -135,6 +226,16 @@
     ],
     "required_fields": [
       "id"
+    ],
+    "consistency_checks": [
+      {
+        "field": "price_m2",
+        "ratio": [
+          "price",
+          "total_area"
+        ],
+        "tolerance": 0.15
+      }
     ],
     "preprocess": "fast_apartments"
   }

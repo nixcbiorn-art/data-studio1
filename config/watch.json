@@ -1,0 +1,21 @@
+{
+  "_comment": "Сторож: лёгкие GET-пробы между полными сборами. Каталожные ручки шлюза открыты анонимно (см. README, контур cabinet) — токенов здесь нет и не нужно. Уведомления: TELEGRAM_BOT_TOKEN/CHAT_ID из .env; тихие часы: WATCH_QUIET_HOURS.",
+  "sources": [
+    {
+      "name": "gw_housing_complexes",
+      "url": "https://gw.app.redcat-infra.ru/api/v1/estate/housing_complexes?page[number]=1&page[size]=20",
+      "data_path": ["data"],
+      "headers": {"X-Tenant-Id": "ru-redcat"},
+      "interval_min": 30,
+      "enabled": true
+    },
+    {
+      "name": "gw_apartments_fast",
+      "url": "https://gw.app.redcat-infra.ru/api/v1/estate/apartments/fast?page[number]=1&page[size]=20",
+      "data_path": ["data"],
+      "headers": {"X-Tenant-Id": "ru-redcat"},
+      "interval_min": 30,
+      "enabled": true
+    }
+  ]
+}

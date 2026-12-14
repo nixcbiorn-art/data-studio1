@@ -1,8 +1,10 @@
 """tg_callbacks — обработчики inline-кнопок."""
 from __future__ import annotations
 
+import threading
+
 from redcat.bot.tg_api import _reply, answer_callback, edit_message_text
-from redcat.bot.tg_common import LOG
+from redcat.bot.tg_common import LOG, bg_task_begin, bg_task_end
 from redcat.bot.tg_fill import _handle_fill_callback
 from redcat.bot.tg_html import _handle_html_callback
 from redcat.bot.tg_reports import _format_card_full
@@ -117,16 +119,26 @@ def handle_callback(token: str, cb: dict) -> None:
         return
 
     if data.startswith("jc:"):
+        # jc:<пачка>:<индекс>; старые кнопки (без пачки) разбираем по
+        # последнему списку.
+        parts = data.split(":")
+        cards = None
+        idx = -1
         try:
-            idx = int(data[3:])
+            if len(parts) == 3:
+                idx = int(parts[2])
+                cards = tg_ui._CARD_BATCHES.get(int(parts[1]))
+            elif len(parts) == 2:
+                idx = int(parts[1])
+                cards = tg_ui._CARDS_CACHE
         except ValueError:
             return
-        if idx < 0 or idx >= len(tg_ui._CARDS_CACHE):
-            # Кнопка из старого сообщения, кэш уже не тот.
+        if cards is None or idx < 0 or idx >= len(cards):
+            # Кнопка из списка, которого уже нет в памяти бота.
             answer_callback(token, cb_id,
                             "Кнопка устарела. Отправьте /top заново.")
             return
-        c = tg_ui._CARDS_CACHE[idx]
+        c = cards[idx]
         new_text = _format_card_full(c)
         # Кнопка "◀ назад" — показать список заново.
         back_kb = {"inline_keyboard": [[
@@ -143,13 +155,31 @@ def handle_callback(token: str, cb: dict) -> None:
         return
 
     elif data.startswith("html:"):
-        _handle_html_callback(token, chat_id, cb_id,
-                              message_id, data)
+        # Генерация HTML-отчёта может длиться минутами — не вешаем
+        # цикл поллинга: одна фоновая задача на чат, результат придёт
+        # сообщением (тот же механизм, что у /report).
+        def _job():
+            try:
+                _handle_html_callback(token, chat_id, cb_id,
+                                      message_id, data)
+            finally:
+                bg_task_end(chat_id)
+        if not bg_task_begin(chat_id):
+            answer_callback(token, cb_id,
+                            "⏳ Для этого чата уже выполняется задача.")
+            return
+        threading.Thread(target=_job, daemon=True).start()
         return
 
     elif data.startswith("fill:"):
         _handle_fill_callback(token, chat_id, cb_id,
                               message_id, data)
+        return
+
+    elif data.startswith("mail:"):
+        from redcat.bot.mail_bot import handle_mail_callback
+        handle_mail_callback(token, chat_id, cb_id,
+                             message_id, data)
         return
 
     elif data == "back":

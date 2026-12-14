@@ -43,6 +43,13 @@ from redcat.sources import hc_aliases
 from redcat.data import studio_store as store
 from redcat.web.web_config import DATA_DB, EXTERNAL_DB, STUDIO_DB
 from redcat.web.web_handler import Handler
+from redcat.web import web_stream_mail, web_stream_feed  # patch_streaming.py — SSE-воркеры
+try:
+    from redcat.web.web_hub_scheduler import (  # patch_hub.py — единый хаб
+        start_scheduler, stop_scheduler)
+except ImportError:
+    from redcat.web.web_mail_scheduler import (
+        start_scheduler, stop_scheduler)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -120,6 +127,12 @@ from redcat.web.web_telegram import (  # noqa: F401
 
 
 def find_free_port(preferred=8765) -> int:
+    """Свободный порт из диапазона; 0 — значит «весь диапазон занят».
+
+    Ноль сюда возвращается НАМЕРЕННО: bind(("127.0.0.1", 0)) заставляет ядро
+    выбрать эфемерный порт. Настоящий порт после bind надо брать у сервера
+    (server.server_address[1]) — см. serve().
+    """
     for port in range(preferred, preferred + 25):
         with socket.socket() as s:
             try:
@@ -135,7 +148,17 @@ def serve(port=8765, open_browser=True):
     store.prune_api_log(STUDIO_DB)
     port = find_free_port(port)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    # port == 0 — это «весь диапазон 8765…8789 занят, пусть порт выберет ядро».
+    # После bind в переменной port по-прежнему лежал ноль, и из него строились
+    # allowed_hosts и адрес в консоль: сервер слушал настоящий порт, guard ждал
+    # Host «127.0.0.1:0» и резал 403 каждый запрос, а пользователь получал
+    # ссылку http://127.0.0.1:0/. Настоящий порт берём у самого сервера.
+    port = server.server_address[1]
     server.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    # Фоновый сбор почты раз в N минут (по настройкам в mail_chat.html).
+    start_scheduler()
+    web_stream_mail.start()
+    web_stream_feed.start()  # patch_streaming.py — streaming
     url = f"http://127.0.0.1:{port}/"
 
     print("=" * 60)
@@ -160,6 +183,9 @@ def serve(port=8765, open_browser=True):
     except KeyboardInterrupt:
         print("\nОстановлено.")
     finally:
+        stop_scheduler()
+        web_stream_mail.stop()
+        web_stream_feed.stop()
         server.server_close()
 
 

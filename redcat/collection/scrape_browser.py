@@ -5,8 +5,16 @@ import asyncio
 import json
 import logging
 from redcat.sources import registry as src
+from redcat.collection.scrape_config import concurrency_slots
 from redcat.collection.scrape_env import browser_fetch
 from redcat.collection.scrape_pages import _set_query_param, find_total
+
+
+# Потолок СТРАНИЦ за один синхронный обход. Числом страниц, а не смещением:
+# раньше `while page - first_page < max_pages` сравнивало с лимитом само
+# смещение, и offset-источник (шаг = page_size) обрезался примерно на
+# тысяче записей из нескольких тысяч — при этом прогон помечался полным.
+MAX_BROWSER_PAGES = 5000
 
 
 # ──────────────────────────────────────────────────────────────
@@ -54,13 +62,19 @@ def _collect_source_browser_sync(spec, base_url):
     page = first_page
     total = None
     empty_streak = 0
-    max_pages = 1000
+    max_pages = MAX_BROWSER_PAGES
     stopped_reason = "?"
+    pages_done = 0
+    # «Полным» прогон считается только когда конец фида ДОКАЗАН: собран total
+    # или шли две пустые страницы подряд. Ошибка браузера, не-JSON и «нет items»
+    # — это обрыв, и он обязан помечать неполноту.
+    complete = False
 
     try:
         with browser_fetch.BrowserFetcher(
                 spec.key, headless=spec.browser_headless) as fetcher:
-            while page - first_page < max_pages:
+            while pages_done < max_pages:
+                pages_done += 1
                 url = _set_query_param(
                     _set_query_param(base_url, spec.page_size_param, spec.page_size),
                     spec.page_number_param, page)
@@ -106,6 +120,7 @@ def _collect_source_browser_sync(spec, base_url):
                     empty_streak += 1
                     if empty_streak >= 2:
                         stopped_reason = f"две пустых страницы подряд (p{page})"
+                        complete = True          # фид честно закончился
                         break
                     page += spec.page_size if is_offset else 1
                     continue
@@ -113,19 +128,31 @@ def _collect_source_browser_sync(spec, base_url):
 
                 if total and len(all_rows) >= total:
                     stopped_reason = f"собрано всё ({len(all_rows)} из {total})"
+                    complete = True
                     break
 
                 # Шаг всегда на spec.page_size, а не на len(items) — так мы
                 # не пропустим куски, если API отдаёт страницы короче.
                 page += spec.page_size if is_offset else 1
 
+        if not complete and stopped_reason == "?":
+            stopped_reason = (f"потолок страниц: {pages_done} из {max_pages}, "
+                              f"собрано {len(all_rows)}")
         print(f"  ℹ️ [{spec.key}] остановлено: {stopped_reason}")
     except Exception as e:  # noqa: BLE001
         print(f"\n  ❌ [{spec.key}] браузер упал: {type(e).__name__}: {e}")
         logging.exception("[%s] browser error", spec.key)
         return all_rows, True, total
 
-    return all_rows, False, total
+    if complete and total and len(all_rows) < total:
+        print(f"  ⚠️ [{spec.key}] собрано {len(all_rows)} из {total} — "
+              f"запуск помечен неполным.")
+        complete = False
+    if not complete:
+        print(f"  ⚠️ [{spec.key}] ОБРЫВ: записей {len(all_rows)}"
+              + (f", API обещал {total}" if total else "")
+              + " — прогон неполный.")
+    return all_rows, not complete, total
 
 
 async def _fetch_pages_browser_async(spec, base_url, concurrency: int = 4):
@@ -148,14 +175,32 @@ async def _fetch_pages_browser_async(spec, base_url, concurrency: int = 4):
     async with browser_fetch.AsyncBrowserFetcher(
             spec.key, headless=spec.browser_headless) as fetcher:
 
-        # 1. Первая страница — прогрев Qrator + узнаём total
+        # 1. Первая страница — прогрев Qrator + узнаём total.
+        # Это самый хрупкий момент обхода: защита держит/рвёт первый ответ,
+        # и раньше исключение из fetch_json (таймаут goto) вылетало наружу —
+        # collect_source_browser ловил его и выбрасывал весь прогон.
+        # Поэтому прогрев повторяем; стойкий отказ — честный неполный прогон.
         first_url = _set_query_param(
             _set_query_param(base_url, spec.page_size_param, spec.page_size),
             spec.page_number_param, first_page)
-        first_data = await fetcher.fetch_json(
-            first_url, wait_ms=spec.browser_wait_ms)
+        first_data = None
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                first_data = await fetcher.fetch_json(
+                    first_url, wait_ms=spec.browser_wait_ms)
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                print(f"\n  ⚠️ [{spec.key}] прогрев: попытка {attempt}/3 упала "
+                      f"({type(e).__name__}: {e}) — повторяю")
+                logging.warning("[%s] warm-up attempt %d/3 failed: %s: %s",
+                                spec.key, attempt, type(e).__name__, e)
+                await asyncio.sleep(attempt)
         if first_data is None:
-            print(f"  ⚠️ [{spec.key}] первая страница не отдала JSON")
+            print(f"  ⚠️ [{spec.key}] первая страница не отдала JSON"
+                  + (f" ({type(last_err).__name__}: {last_err})"
+                     if last_err else ""))
             return [], True, None
 
         first_items = src.dig(first_data, spec.data_path)
@@ -181,11 +226,31 @@ async def _fetch_pages_browser_async(spec, base_url, concurrency: int = 4):
         # 2. Разбиваем на сегменты и обходим каждый последовательно
         starts = [first_page + i * (total // concurrency)
                   for i in range(concurrency)]
-        # первый сегмент уже частично пройден на первой странице
-        starts[0] = first_page
+        # первый сегмент стартует СЛЕДУЮЩИМ offset после прогревающей страницы:
+        # иначе она запрашивается дважды и зря нагружает защищённый источник
+        starts[0] = first_page + len(first_items)
 
         sem = asyncio.Semaphore(concurrency)
         lock = asyncio.Lock()
+        lost = []                     # offset'ы страниц, которые не удалось прочесть
+
+        async def _page(fetcher, url):
+            """Одна страница с одной повторной попыткой.
+
+            Без повтора исключение из Playwright (челлендж Qrator, таймаут)
+            вылетало через as_completed наружу, collect_source_browser ловил
+            его и возвращал [], True, None — то есть тысячи уже собранных
+            записей просто выбрасывались.
+            """
+            last = None
+            for _ in range(2):
+                try:
+                    return await fetcher.fetch_json(
+                        url, wait_ms=spec.browser_wait_ms), None
+                except Exception as e:  # noqa: BLE001
+                    last = e
+                    await asyncio.sleep(0.2)
+            return None, last
 
         async def _segment(start: int, end: int):
             offset = start
@@ -194,10 +259,19 @@ async def _fetch_pages_browser_async(spec, base_url, concurrency: int = 4):
                     _set_query_param(base_url, spec.page_size_param,
                                      spec.page_size),
                     spec.page_number_param, offset)
-                data = await fetcher.fetch_json(
-                    url, wait_ms=spec.browser_wait_ms)
+                data, err = await _page(fetcher, url)
+                if err is not None:
+                    print(f"\n  ⚠️ [{spec.key}] offset {offset}: страница упала "
+                          f"после повтора ({type(err).__name__}: {err}) — "
+                          f"прогон будет помечен неполным")
+                    async with lock:
+                        lost.append(offset)
+                    offset += spec.page_size
+                    continue
                 if data is None:
                     # пропуск страницы — Qrator или временный сбой
+                    async with lock:
+                        lost.append(offset)
                     offset += spec.page_size
                     continue
                 items = src.dig(data, spec.data_path)
@@ -227,13 +301,25 @@ async def _fetch_pages_browser_async(spec, base_url, concurrency: int = 4):
 
         done = 0
         for fut in asyncio.as_completed(tasks):
-            await fut
+            try:
+                await fut
+            except Exception as e:  # noqa: BLE001
+                # Любая неожиданность внутри сегмента (не только сети — ещё и
+                # кривой JSON, таймаут локера) не имеет права топить прогон:
+                # записки уже в all_rows, терять их из-за одного сегмента глупо.
+                print(f"\n  ⚠️ [{spec.key}] сегмент упал: "
+                      f"{type(e).__name__}: {e}")
+                logging.exception("[%s] segment crash", spec.key)
+                lost.append(-1)
             done += 1
             print(f"\r  📡 [{spec.key}] сегмент {done}/{concurrency} готов, "
                   f"записей: {len(all_rows)}", end="", flush=True)
         print()
 
-    incomplete = bool(total and len(all_rows) < total * 0.99)
+    incomplete = bool(total and len(all_rows) < total * 0.99) or bool(lost)
+    if lost:
+        print(f"  ⚠️ [{spec.key}] пропущено страниц: {len(lost)} — "
+              f"в выгрузке есть дыры")
     return all_rows, incomplete, total
 
 
@@ -264,7 +350,7 @@ def _collect_source_browser_xhr(spec, params):
 
     raw = src.fetch_raw(base_url, spec)   # fetcher открывается/закрывается сам
     if raw.get("error"):
-        print(f"  ❌ [{spec.key}] XHR: {raw['error']}")
+        print(f"  ❌ [{spec.key}] XHR: {src.mask_url_secrets(str(raw['error']))}")
         return [], True, None
 
     try:
@@ -299,11 +385,11 @@ def collect_source_browser(spec, session, token, params, collected):
         print(f"  ❌ [{spec.key}] {e}")
         return [], True, None
 
-    concurrency = max(1, int(getattr(spec, "concurrency", 1) or 1))
+    concurrency = concurrency_slots(spec)
     mode = "видимое окно" if not spec.browser_headless else "headless"
     print(f"  🌐 [{spec.key}] браузер ({mode}), параллельность {concurrency}")
     logging.info("[%s] browser mode: %s, concurrency=%d",
-                 spec.key, base_url, concurrency)
+                 spec.key, src.mask_url_secrets(base_url), concurrency)
 
     has_async = bool(getattr(browser_fetch, "_PW_ASYNC_AVAILABLE", False))
     has_async_fetcher = hasattr(browser_fetch, "AsyncBrowserFetcher")

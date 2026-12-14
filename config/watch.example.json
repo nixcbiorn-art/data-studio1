@@ -1,0 +1,19 @@
+{
+  "_comment": "Сторож: источники для лёгких проб между полными сборами. Скопируйте в config/watch.json, впишите адреса и включите. Наружу уходят только GET; данные не сохраняются — в watch_state.db лежат только хэши. Тихие часы: переменная окружения WATCH_QUIET_HOURS=23:00-08:00.",
+  "sources": [
+    {
+      "name": "example_api_items",
+      "url": "https://api.example.com/v1/items?page=1&per_page=20",
+      "data_path": ["items"],
+      "headers": {"X-Tenant-Id": "your-tenant"},
+      "interval_min": 30,
+      "enabled": false
+    },
+    {
+      "name": "example_single_object",
+      "url": "https://api.example.com/v1/status",
+      "interval_min": 15,
+      "enabled": false
+    }
+  ]
+}

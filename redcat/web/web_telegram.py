@@ -1,29 +1,32 @@
 """web_telegram — настройки Telegram и токена доступа (.env)."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 from datetime import datetime
+
+import requests
+
 from redcat.web.web_config import ENV_FILE
+from redcat.web.web_env import EnvValueError, clean_env_value, upsert_env
 
 
 def write_telegram_env(bot_token, chat_id):
-    bot_token = re.sub(r"\s+", "", bot_token or "").strip("\"'")
-    chat_id = str(chat_id or "").strip().strip("\"'")
-    lines = []
-    if ENV_FILE.exists():
-        lines = ENV_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
-    ft = fc = False
-    for i, line in enumerate(lines):
-        s = line.strip()
-        if s.startswith("TELEGRAM_BOT_TOKEN="):
-            lines[i] = f"TELEGRAM_BOT_TOKEN={bot_token}"; ft = True
-        elif s.startswith("TELEGRAM_CHAT_ID="):
-            lines[i] = f"TELEGRAM_CHAT_ID={chat_id}"; fc = True
-    if not ft: lines.append(f"TELEGRAM_BOT_TOKEN={bot_token}")
-    if not fc and chat_id: lines.append(f"TELEGRAM_CHAT_ID={chat_id}")
-    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    """Пишет TELEGRAM_* в .env через общий безопасный запись.
+
+    Токен и chat_id приходят из формы: значение с переносом строки
+    дописало бы в .env посторонний ключ (например
+    REDCAT_MAIL_ALLOW_DELETE=1), поэтому чистим обе части.
+    """
+    token = re.sub(r"\s+", "", str(bot_token or "")).strip("\"'")
+    cid = clean_env_value(str(chat_id or "").strip().strip("\"'"),
+                          "TELEGRAM_CHAT_ID")
+    updates = {"TELEGRAM_BOT_TOKEN": token}
+    if cid:
+        updates["TELEGRAM_CHAT_ID"] = cid
+    upsert_env(updates)
 
 
 def telegram_status():
@@ -116,19 +119,16 @@ def _clean_token(raw: str) -> str:
 
 
 def write_env_token(token: str) -> None:
-    """LOCAL-ONLY: пишет токен в .env на вашем диске."""
+    """LOCAL-ONLY: пишет токен в .env на вашем диске.
+
+    _clean_token вырезает все пробелы, так что перенос строки в значение
+    попасть не может; запись идёт через общий upsert_env — атомарно и без
+    риска дописать в .env чужой ключ.
+    """
     token = _clean_token(token)
-    lines, found = [], False
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.strip().startswith("REDCAT_TOKEN="):
-                lines.append(f"REDCAT_TOKEN={token}")
-                found = True
-            else:
-                lines.append(line)
-    if not found:
-        lines.append(f"REDCAT_TOKEN={token}")
-    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if not token:
+        raise EnvValueError("Токен пустой — записывать нечего.")
+    upsert_env({"REDCAT_TOKEN": token})
 
 
 def token_status() -> dict:

@@ -10,12 +10,15 @@ from redcat.reporting.ex_prices import _build_price_map, _match_ratio
 
 
 def collect(sources, threshold, specs, rows_tol, area_tol):
-    problems, discounts = [], []
+    problems, discounts, failed = [], [], []
     for src_key in sources:
         try:
             rep = webapp._cross_check_report(src_key)
         except Exception as e:  # noqa: BLE001
             print(f"  ⚠️  {src_key}: {type(e).__name__}: {e}")
+            # Отказ нельзя молча проглотить: пустой список проблем при
+            # упавшей сверке — это не «чисто», а «не проверено».
+            failed.append((src_key, f"{type(e).__name__}: {e}"))
             continue
 
         developer = developer_for(src_key, specs)
@@ -88,8 +91,12 @@ def collect(sources, threshold, specs, rows_tol, area_tol):
                 if not diagnostics:
                     wf = item.get("worst_field")
                     wp = item.get("worst_pct")
-                    lf, rf = item.get("left_rows", 0), item.get("right_rows", 0)
-                    rd = (lf or 0) - (rf or 0)
+                    # В item строки живут под ключами rows_src/rows_rc —
+                    # left_rows/right_rows здесь были опечаткой и молча
+                    # обнуляли диагноз про разницу лотов.
+                    lf = item.get("rows_src") or 0
+                    rf = item.get("rows_rc") or 0
+                    rd = lf - rf
                     if wf and wp is not None:
                         diagnostics.append(
                             f"расхождение по «{metric_label(wf)}»: {wp:+.1f}%")
@@ -112,4 +119,4 @@ def collect(sources, threshold, specs, rows_tol, area_tol):
     discounts.sort(key=lambda r: (
         order.get(r["class"], 9), r["developer"],
         -abs(r["worst_pct"] or 0)))
-    return problems, discounts
+    return problems, discounts, failed

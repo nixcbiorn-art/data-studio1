@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import re
 import sqlite3
 import statistics
 from datetime import datetime
@@ -27,6 +29,14 @@ RUN_COLUMNS = {
     "tariffs_count": "INTEGER",
     "hc_count": "INTEGER",
     "apartments_count": "INTEGER",
+    # Главный источник прогона: раньше его объём писался в apartments_count
+    # независимо от того, чем этот источник был. Теперь имена честные, а
+    # apartments_count живёт только ради прежних читателей (дашборд,
+    # crosschecks) и пуст, когда квартир в прогоне не собирали.
+    # Причину отсутствия показывает флаг run_has_apartments (1/0).
+    "primary_source": "TEXT",
+    "primary_count": "INTEGER",
+    "run_has_apartments": "INTEGER",
     "region_total_reported": "INTEGER",
     "coverage_pct": "REAL",
     # изменения относительно прошлого запуска
@@ -47,6 +57,16 @@ RUN_COLUMNS = {
     "hc_without_contracts": "INTEGER",
 }
 
+# SQLite жёстко ограничивает число колонок таблицы (по умолчанию 2000).
+# Метрики фидов добавляют по 4 колонки на каждое числовое поле; 110 фидов
+# дают несколько тысяч и роняют запись истории. Держим запас под лимитом:
+# остальные метрики не сохраняются, но сбор и данные не страдают.
+MAX_RUN_COLUMNS = 1800
+# Хвост бюджета для coverage/changes/network: они считаются после
+# статистики полей и не должны быть вытеснены ею.
+_COLUMN_RESERVE = 300
+_column_limit_warned = False
+
 
 def _connect(db_path):
     conn = sqlite3.connect(str(db_path))
@@ -54,14 +74,27 @@ def _connect(db_path):
     return conn
 
 
+def _managed(db_path):
+    """Соединение с обычной для `with conn:` семантикой + гарантированное закрытие
+    (сам sqlite3 в `with connect(...)` соединение не закрывает)."""
+    return contextlib.closing(_connect(db_path))
+
+
 def init_db(db_path) -> None:
     """Создаёт таблицу runs и доводит её схему до актуальной (мягкая миграция)."""
-    with _connect(db_path) as conn:
+    with _managed(db_path) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT)")
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
         for col, col_type in RUN_COLUMNS.items():
             if col not in existing:
-                conn.execute(f"ALTER TABLE runs ADD COLUMN {col} {col_type}")
+                if len(existing) >= MAX_RUN_COLUMNS:
+                    logging.warning(
+                        "Схема истории упёрлась в предел %s колонок: "
+                        "новые метрики пропускаются, данные сбора не затронуты.",
+                        MAX_RUN_COLUMNS)
+                    break
+                conn.execute(f'ALTER TABLE runs ADD COLUMN "{col}" {col_type}')
+                existing.add(col)
         conn.commit()
 
 
@@ -155,10 +188,12 @@ def compute_metrics(apartments, hc_list, regulations, tariffs, changes,
 def save_run(db_path, metrics: dict) -> int:
     """Пишет метрики запуска в историю. Возвращает run_id."""
     init_db(db_path)
-    cols = [c for c in RUN_COLUMNS if c in metrics]
-    placeholders = ", ".join("?" for _ in cols)
-    sql = f"INSERT INTO runs ({', '.join(cols)}) VALUES ({placeholders})"
-    with _connect(db_path) as conn:
+    with _managed(db_path) as conn:
+        actual = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
+        cols = [c for c in RUN_COLUMNS if c in metrics and c in actual]
+        placeholders = ", ".join("?" for _ in cols)
+        quoted = ", ".join(f'"{c}"' for c in cols)
+        sql = f"INSERT INTO runs ({quoted}) VALUES ({placeholders})"
         cur = conn.execute(sql, [metrics.get(c) for c in cols])
         conn.commit()
         return cur.lastrowid
@@ -168,7 +203,7 @@ def load_history(db_path, limit: int = 100):
     """Читает последние `limit` запусков в хронологическом порядке."""
     try:
         init_db(db_path)
-        with _connect(db_path) as conn:
+        with _managed(db_path) as conn:
             rows = conn.execute(
                 "SELECT * FROM runs ORDER BY run_id DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -200,10 +235,46 @@ def format_delta(history, field):
 # ──────────────────────────────────────────────────────────────
 #  УНИВЕРСАЛЬНЫЕ МЕТРИКИ (работают с любым источником)
 # ──────────────────────────────────────────────────────────────
-def _ensure_column(name, col_type="REAL"):
-    """Регистрирует новую метрику на лету — схема расширяется сама."""
-    if name not in RUN_COLUMNS:
-        RUN_COLUMNS[name] = col_type
+_METRIC_NAME_BAD = re.compile(r"\W", re.UNICODE)
+
+
+def metric_name(name) -> str:
+    """Безопасное имя колонки метрики: буквы, цифры и подчёркивания.
+
+    Ключи полей фида содержат точки и дефисы (`area.value`,
+    `house.floors-total`). В имени SQL-колонки они недопустимы и роняли
+    запись истории после сбора. Кириллицу оставляем — SQLite принимает её
+    в идентификаторах.
+    """
+    cleaned = _METRIC_NAME_BAD.sub("_", str(name)).strip("_")
+    if not cleaned:
+        cleaned = "metric"
+    if cleaned[0].isdigit():
+        cleaned = f"m_{cleaned}"
+    return cleaned
+
+
+def _ensure_column(name, col_type="REAL", reserve=0) -> str:
+    """Регистрирует новую метрику на лету — схема расширяется сама.
+
+    Возвращает фактическое имя колонки: значение нужно класть в `metrics`
+    именно под ним, иначе INSERT в `save_run` его не увидит. При исчерпании
+    бюджета колонка не регистрируется — `save_run` её просто пропустит.
+    """
+    global _column_limit_warned
+    name = metric_name(name)
+    if name in RUN_COLUMNS:
+        return name
+    if len(RUN_COLUMNS) >= MAX_RUN_COLUMNS - reserve:
+        if not _column_limit_warned:
+            logging.warning(
+                "Лимит колонок истории (%s) достигнут: часть метрик фидов "
+                "не сохраняется (сбор и данные не затронуты).",
+                MAX_RUN_COLUMNS)
+            _column_limit_warned = True
+        return name
+    RUN_COLUMNS[name] = col_type
+    return name
 
 
 def compute_generic_metrics(normalized, totals, changes, incomplete,
@@ -230,14 +301,25 @@ def compute_generic_metrics(normalized, totals, changes, incomplete,
 
     # объём по каждому источнику
     for key, rows in normalized.items():
-        col = f"{key}_count"
-        _ensure_column(col, "INTEGER")
+        col = _ensure_column(f"{key}_count", "INTEGER")
         metrics[col] = len(rows)
 
     # полнота сбора — по главному источнику
     primary_total = totals.get(primary)
     metrics["region_total_reported"] = primary_total
-    metrics["apartments_count"] = len(normalized.get(primary, []))
+    # Объём главного источника живёт в честных колонках. В apartments_count
+    # он больше не пишется: прогон `--only regulations` делал из договоров
+    # «квартиры» и отравлял график динамики, дашборд и crosschecks.
+    metrics["primary_source"] = primary
+    metrics["primary_count"] = len(normalized.get(primary, []))
+    if "apartments" in normalized:
+        metrics["apartments_count"] = len(normalized["apartments"])
+        metrics["run_has_apartments"] = 1
+    else:
+        # NULL, а не 0: feed_health различает «не собирали» (None) и
+        # «собрали пустыми» (0). Причина видна по primary_source.
+        metrics["apartments_count"] = None
+        metrics["run_has_apartments"] = 0
     if primary_total:
         metrics["coverage_pct"] = round(100.0 * len(normalized[primary]) / primary_total, 2)
     else:
@@ -262,8 +344,8 @@ def compute_generic_metrics(normalized, totals, changes, incomplete,
                 ("avg", avg, "REAL"), ("median", med, "REAL"),
                 ("min", vmin, "REAL"), ("max", vmax, "REAL"),
             ]:
-                col = f"{key}_{fld}_{suffix}"
-                _ensure_column(col, ctype)
+                col = _ensure_column(f"{key}_{fld}_{suffix}", ctype,
+                                     reserve=_COLUMN_RESERVE)
                 metrics[col] = value
 
             # Обратная совместимость с прежними графиками цен: для
@@ -279,8 +361,8 @@ def compute_generic_metrics(normalized, totals, changes, incomplete,
 
         if key == primary:
             for gfld in spec.group_fields:
-                col = f"{primary}_{gfld}_unique".replace(".", "_")
-                _ensure_column(col, "INTEGER")
+                col = _ensure_column(f"{primary}_{gfld}_unique", "INTEGER",
+                                     reserve=_COLUMN_RESERVE)
                 metrics[col] = len({r.get(gfld) for r in rows
                                     if r.get(gfld) is not None})
                 if gfld.endswith("developer_name"):

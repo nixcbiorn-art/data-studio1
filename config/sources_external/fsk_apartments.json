@@ -54,7 +54,7 @@
     "crm_category": "crmCategory"
   },
   "derived": {
-    "price_per_sqm_calc": "price / areaTotal"
+    "price_per_sqm_calc": "price / area_total"
   },
   "numeric_fields": [
     "price",

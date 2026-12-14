@@ -5,22 +5,40 @@ import json
 import time
 from redcat.data import dataops
 from redcat.sources import registry as src
-from redcat.sources import spec_validator
-from redcat.web.web_http_util import _is_redcat_host
+from redcat.sources import spec_autogen, spec_validator
+from redcat.web.web_http_util import (
+    _assert_public_url, _is_redcat_host, non_secret_params, public_get,
+)
 from redcat.web.web_telegram import read_env_token
+
+
+def _substitute(url: str, allowed_keys=None) -> str:
+    """Подставляет в {параметр} только не-секретные значения из окружения.
+
+    src.env_params() возвращает ВСЕ REDCAT_* переменные, включая токен
+    доступа и пароли IMAP/SMTP — они не должны уезжать на произвольный
+    хост. Если источник объявил allowed_params, подставляются только они.
+    """
+    params = non_secret_params(src.env_params())
+    allow = ({str(x) for x in allowed_keys} if allowed_keys else None)
+    for key, value in params.items():
+        if allow is not None and key not in allow:
+            continue
+        url = url.replace("{" + key + "}", str(value))
+    return url
 
 
 class ProbeRoutes:
     """Пробные запросы к источникам."""
 
     def _probe(self, b):
-        import requests
         url = (b.get("url") or "").strip()
         if not url.startswith(("http://", "https://")):
             raise dataops.DataError("Укажите полный адрес, начиная с https://")
-        params = src.env_params()
-        for key, value in params.items():
-            url = url.replace("{" + key + "}", str(value))
+        # Секреты из .env в пользовательский URL не подставляем.
+        url = _substitute(url, b.get("allowed_params") or None)
+        # Внутрь локальной сети и на метаданные облака не ходим.
+        _assert_public_url(url)
         token = (b.get("token") or read_env_token()).strip()
         started = time.perf_counter()
 
@@ -61,7 +79,11 @@ class ProbeRoutes:
         elif token:
             print(f"  🔒 Токен не отправлен: {url} — не redcat.ai")
         try:
-            resp = requests.get(url, headers=headers, timeout=25)
+            # public_get: редиректы проверяются на каждом шаге,
+            # чтобы внешний хост не переадресовал запрос в локальную сеть.
+            resp = public_get(url, headers=headers, timeout=25)
+        except dataops.DataError:
+            raise
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         ms = round((time.perf_counter() - started) * 1000)
@@ -102,9 +124,10 @@ class ProbeRoutes:
         if not url.startswith(("http://", "https://")):
             raise dataops.DataError("Укажите URL для проверки.")
 
-        params = src.env_params()
-        for key, value in params.items():
-            url = url.replace("{" + key + "}", str(value))
+        # Те же ограничения, что и для «живого» пробника: без секретов в URL
+        # и безходов внутрь локальной сети.
+        url = _substitute(url, spec_dict.get("allowed_params") or None)
+        _assert_public_url(url)
         token = (b.get("token") or read_env_token()).strip()
         fetch_mode = spec_dict.get("fetch_mode") or "http"
 
@@ -140,14 +163,15 @@ class ProbeRoutes:
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         else:
-            import requests
             headers = {"Accept": "application/json"}
             if token and _is_redcat_host(url):
                 headers["Authorization"] = f"Bearer {token}"
             elif token:
                 print(f"  🔒 Токен не отправлен: {url} — не redcat.ai")
             try:
-                resp = requests.get(url, headers=headers, timeout=25)
+                resp = public_get(url, headers=headers, timeout=25)
+            except dataops.DataError:
+                raise
             except Exception as e:  # noqa: BLE001
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
             if resp.status_code >= 400:
@@ -157,4 +181,89 @@ class ProbeRoutes:
 
         validation = spec_validator.validate_on_sample(spec_dict, raw)
         return {"ok": bool(validation.get("parse_ok")),
+                "validation": validation}
+
+    # ──────────────────────────────────────────────────────────
+    #  spec_autogen: «дайте мне спеку по этой ссылке» одним шагом
+    # ──────────────────────────────────────────────────────────
+    def _spec_autogen(self, b):
+        """build_spec поверх живого ответа + валидация. Отличие от _probe:
+
+        _probe отдаёт УГАДАННЫЙ по одному образцу черновик; здесь же спек
+        достраивается эмпирически (spec_autogen): стили пагинации
+        перебираются сравнением страниц, derived-колонки проверяются счётом,
+        id_field — уникальностью. Поэтому fetcher — ленивая public_get-обёртка
+        с лимитом запросов: пагинация проверяется на живом эндпоинте, но
+        один вызов маршрута не должен превращаться в сотню запросов к чужому
+        API.
+
+        Старые маршруты probe/probe_spec не трогаем — их использует UI.
+        """
+        url = (b.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise dataops.DataError("Укажите полный адрес, начиная с https://")
+        # Как в _probe: не-секретные env-параметры подставляются, секреты — нет.
+        url = _substitute(url, b.get("allowed_params") or None)
+        _assert_public_url(url)
+        token = (b.get("token") or read_env_token()).strip()
+        style = b.get("pagination_style") or "auto"
+        key = b.get("key", "")
+        title = b.get("title", "")
+
+        if b.get("fetch_mode") == "browser":
+            try:
+                from redcat.collection import browser_fetch
+            except ImportError:
+                return {"ok": False,
+                        "error": "browser_fetch.py не найден рядом с webapp.py."}
+            try:
+                with browser_fetch.BrowserFetcher("spec_autogen") as fb:
+                    html = fb.fetch(url,
+                                    wait_for=b.get("browser_wait_for") or "",
+                                    wait_ms=int(b.get("browser_wait_ms") or 0))
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            raw = html.encode("utf-8") if isinstance(html, str) else html
+            content = raw
+            # Браузерный fetcher для перебора пагинации — это перезапуск
+            # браузера на каждый стиль; дороже, чем польза. Пагинация
+            # останется угаданной, остальное spec_autogen посчитает.
+            fetcher = None
+        else:
+            headers = {"Accept": "application/json",
+                       "User-Agent": "Mozilla/5.0 (compatible; RedCatStudio)"}
+            if token and _is_redcat_host(url):
+                headers["Authorization"] = f"Bearer {token}"
+
+            state = {"n": 0}
+            LIMIT = 12      # jsonapi/simple/offset/page_only/plain × 2 страницы
+
+            def fetcher(u):
+                if state["n"] >= LIMIT:
+                    raise dataops.DataError(
+                        "лимит проверочных запросов исчерпан")
+                state["n"] += 1
+                resp = public_get(u, headers=headers, timeout=25)
+                try:
+                    content_ = resp.json()
+                except ValueError:
+                    content_ = resp.content
+                return {"content": content_, "status": resp.status_code}
+
+            try:
+                first = fetcher(url)
+            except dataops.DataError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            content = first["content"]
+            raw = content if isinstance(content, (bytes, bytearray)) else \
+                json.dumps(content, ensure_ascii=False).encode("utf-8")
+
+        built = spec_autogen.build_spec(url, content, key=key, title=title,
+                                        pagination_style=style, fetcher=fetcher)
+        validation = spec_validator.validate_on_sample(built["spec"], raw)
+        return {"ok": bool(validation.get("parse_ok")),
+                "spec": built["spec"],
+                "report": built["report"],
                 "validation": validation}

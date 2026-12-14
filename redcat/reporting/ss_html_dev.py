@@ -9,7 +9,7 @@ from redcat.reporting.ss_metrics import _class_for_pct
 
 
 def _relevant_developers(st: dict, specs: dict | None = None) -> set:
-    """Застройщики, которые имеют отношение к источнику st["source"].
+    """Застройщики, которые имеют отношение к внешнему источнику сверки.
 
     Логика:
       1. Из cross_check.filter_right источника — фильтр по developer_name.
@@ -20,7 +20,11 @@ def _relevant_developers(st: dict, specs: dict | None = None) -> set:
          в сверке.
     """
     rel: set = set()
-    src_key = st.get("source")
+    # После swap_report st["source"] — Redcat-таблица (она слева), а ключ
+    # ВНЕШНЕГО источника лежит в _report["with_table"] (см. ss_developers.
+    # _aliases_for). Без этого spec не находился и «свои» застройщики
+    # молча переставали отмечаться.
+    src_key = (st.get("_report") or {}).get("with_table") or st.get("source")
     if not src_key:
         return rel
 

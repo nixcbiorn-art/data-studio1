@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import statistics
-from redcat.data.do_core import AGGREGATIONS, AGGREGATION_LABELS, DataError, _check_columns, _col_sql, _safe_ident, connect_ro
+from redcat.data.do_core import AGGREGATIONS, AGGREGATION_LABELS, DataError, _check_columns, _col_sql, _missing_sql, _safe_ident, connect_ro
 from redcat.data.do_query import build_where
 
 
@@ -22,17 +22,26 @@ def facets(db_path, table, field, filters=None, match="AND", limit=40) -> list:
 
 
 def column_stats(db_path, table, field, filters=None, match="AND") -> dict:
-    """Профиль одной колонки: заполненность, уникальность, числовая сводка."""
+    """Профиль одной колонки: заполненность, уникальность, числовая сводка.
+
+    Отдельно считает, сколько значений пришлось выбросить как не-числа
+    (`numeric_note`): без этого профиля колонка с пятью «по запросу» выглядела
+    как колонка с пятью нулями, и пользователь чинил то, чего нет.
+    """
     with connect_ro(db_path) as conn:
         _check_columns(conn, table, [field])
         where, args = build_where(conn, table, filters or [], match)
         col, num = _col_sql(conn, table, field)
+        ph = _missing_sql(conn, table, field)
         t = f'"{_safe_ident(table)}"'
         row = conn.execute(
             f"SELECT COUNT(*) total, "
             f"SUM(CASE WHEN {col} IS NULL OR TRIM(CAST({col} AS TEXT))='' "
             f"THEN 1 ELSE 0 END) empty, "
             f"COUNT(DISTINCT {col}) uniq, "
+            f"SUM(CASE WHEN {col} IS NULL THEN 1 ELSE 0 END) nulls, "
+            f"COUNT({num}) n_num, "
+            f"SUM(CASE WHEN {ph or '0'} THEN 1 ELSE 0 END) n_ph, "
             f"MIN({num}) mn, MAX({num}) mx, AVG({num}) avg, "
             f"MEDIAN({num}) med, PCT25({num}) p25, PCT75({num}) p75 "
             f"FROM {t} {where}", args).fetchone()
@@ -40,6 +49,10 @@ def column_stats(db_path, table, field, filters=None, match="AND") -> dict:
     total = row["total"] or 0
     empty = row["empty"] or 0
     numeric = row["mn"] is not None
+    n_num = row["n_num"] or 0
+    placeholders = row["n_ph"] or 0
+    # всё, что не стало числом: NULL + заглушки + текст, не похожий на число
+    missing = total - n_num
     return {
         "field": field, "total": total, "empty": empty,
         "fill_rate": round(100 * (total - empty) / total, 2) if total else 0,
@@ -47,6 +60,14 @@ def column_stats(db_path, table, field, filters=None, match="AND") -> dict:
         "min": row["mn"], "max": row["mx"],
         "avg": round(row["avg"], 2) if row["avg"] is not None else None,
         "median": row["med"], "p25": row["p25"], "p75": row["p75"],
+        "numeric_note": {
+            "numeric": n_num,
+            "placeholders": placeholders,
+            "nulls": row["nulls"] or 0,
+            # текст, который не заглушка и не число («договорная», «12 м²»)
+            "not_numeric": max(0, missing - placeholders - (row["nulls"] or 0)),
+            "missing": missing,
+        },
     }
 
 

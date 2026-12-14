@@ -1,227 +1,132 @@
-[
-  {
-    "key": "mr_objects_list",
-    "title": "MR Group — список лотов",
-    "external": true,
-    "url": "https://www.mr-group.ru/api/realty/objects?category=flats",
-    "page_size": 100,
-    "page_size_param": "limit",
-    "page_number_param": "page",
-    "data_path": [
-      "items"
-    ],
-    "id_field": "id",
-    "name_field": "name",
-    "headers": {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-      "Accept": "application/json, text/plain, */*",
-      "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
-      "Referer": "https://www.mr-group.ru/realty/"
-    },
-    "mapping": {
-      "id": "id",
-      "code": "code",
-      "name": "name",
-      "number": "number",
-      "rooms_number": "rooms_number",
-      "floor": "floor",
-      "area": "area",
-      "price": "price",
-      "meter_price": "meter_price",
-      "status": "status.name",
-      "decoration": "decoration.name",
-      "project_code": "project.code",
-      "project_name": "project.name",
-      "building_code": "building.code",
-      "building_name": "building.name",
-      "deadline": "building.deadline",
-      "category_code": "category.code",
-      "price_base": "price_base",
-      "meter_price_base": "meter_price_base"
-    },
-    "numeric_fields": [
-      "area",
-      "floor",
-      "price",
-      "meter_price",
-      "rooms_number",
-      "price_base",
-      "meter_price_base"
-    ],
-    "group_fields": [
-      "project_code",
-      "building_code",
-      "status"
-    ],
-    "track_fields": [
-      "price",
-      "area",
-      "status"
-    ],
-    "positive_fields": [
-      "price",
-      "area"
-    ],
-    "required_fields": [
-      "id",
-      "code"
-    ],
-    "pagination_strategy": "page_number",
-    "parse_strategy": "json_path",
-    "cross_check": {
-      "with_table": "apartments",
-      "on_left": "project_name",
-      "on_right": "housing_complex_name",
-      "metrics": {
-        "price": "price",
-        "area": "total_area"
-      },
-      "agg": "median",
-      "normalize_key": true,
-      "filter_right": {
-        "field": "developer_name",
-        "op": "contains",
-        "value": "MR"
-      },
-      "min_group_size": 5,
-      "thresholds": {
-        "ok": 10,
-        "warn": 20
-      },
-      "asymmetric_rows": "redcat_higher"
-    },
-    "preprocess": "mr_flats"
+{
+  "key": "etalon_apartments",
+  "title": "Etalon Group — квартиры (JSON API)",
+  "external": true,
+  "format": "json",
+  "url": "https://newsite.etalongroup.ru/api/filter/msk/flat/list/?pagination=%7B%22haveItem%22:true,%22page%22:1,%22object%22:null,%22offset%22:0,%22limit%22:900%7D&getAuctionSlider=false",
+  "page_size": 900,
+  "page_size_param": "",
+  "page_number_param": "",
+  "page_size_param": "",
+  "page_number_param": "",
+  "data_path": [
+    "data",
+    "itemList"
+  ],
+  "total_path": [
+    "data",
+    "pagination",
+    "total"
+  ],
+  "flatten_depth": 3,
+  "id_field": "id",
+  "name_field": "title",
+  "mapping": {
+    "id": "id",
+    "title": "title",
+    "title_prefix": "titleDataList.prefix",
+    "title_type": "titleDataList.type",
+    "title_rooms": "titleDataList.rooms",
+    "title_number": "titleDataList.number",
+    "img": "img",
+    "link": "link",
+    "price": "price",
+    "price_total": "priceTotal",
+    "price_special": "priceSpecial",
+    "area": "area",
+    "floor": "floor",
+    "object_title": "objectTitle",
+    "district": "district",
+    "walk_type": "walkType",
+    "subway_id": "subway.id",
+    "subway_name": "subway.name",
+    "subway_color": "subway.color",
+    "subway_page_link": "subway.pageLink",
+    "subway_time_wall": "subway.timeWall",
+    "subway_time_transport": "subway.timeTransport",
+    "subway_time": "subway.time",
+    "delivery_name": "deliveryName",
+    "is_booked": "isBooked",
+    "is_apart": "isApart",
+    "finishing": "finishing"
   },
-  {
-    "key": "mr_projects",
-    "title": "MR Group — справочник ЖК",
-    "external": true,
-    "url": "https://www.mr-group.ru/api/ui/navigation/projects",
-    "data_path": [
-      "items"
-    ],
-    "id_field": "id",
-    "name_field": "name",
-    "headers": {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-      "Accept": "application/json, text/plain, */*",
-      "Referer": "https://www.mr-group.ru/"
+  "numeric_fields": [
+    "price",
+    "price_total",
+    "price_special",
+    "area",
+    "floor",
+    "title_rooms",
+    "subway_time_wall",
+    "subway_time_transport",
+    "subway_time"
+  ],
+  "group_fields": [
+    "object_title",
+    "title_type",
+    "district"
+  ],
+  "track_fields": [
+    "price",
+    "price_total",
+    "is_booked"
+  ],
+  "positive_fields": [
+    "price",
+    "area"
+  ],
+  "required_fields": [
+    "id",
+    "price",
+    "area"
+  ],
+  "pagination_strategy": "stop",
+  "parse_strategy": "json_path",
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    "Referer": "https://etalongroup.ru/"
+  },
+  "cross_check": {
+    "with_table": "apartments",
+    "on_left": "object_title",
+    "on_right": "housing_complex_name",
+    "metrics": {
+      "price": "price",
+      "area": "total_area"
     },
-    "mapping": {
-      "id": "id",
-      "code": "code",
-      "name": "name",
-      "title": "title",
-      "brandbook": "brandbook",
-      "business_unit": "business_unit",
-      "metro_name": "metro.name",
-      "metro_color": "metro.color",
-      "metro_distance": "metro_distance",
-      "is_premium": "is_premium",
-      "is_private": "is_private",
-      "is_countryside": "is_countryside"
-    },
-    "numeric_fields": [
-      "metro_distance"
-    ],
-    "group_fields": [
-      "brandbook",
-      "business_unit"
-    ],
-    "track_fields": [
-      "name",
-      "title",
-      "metro_distance"
-    ],
-    "required_fields": [
-      "id",
-      "code",
-      "name"
-    ],
-    "cross_check": {
-      "with_table": "housing_complexes",
-      "on_left": "name",
-      "on_right": "name",
-      "metrics": {
-        "metro_distance": "metro_distance"
-      },
-      "agg": "median",
-      "normalize_key": true,
-      "filter_right": {
+    "agg": "median",
+    "normalize_key": true,
+    "filter_right": [
+      {
         "field": "developer_name",
         "op": "contains",
-        "value": "MR"
+        "value": "Эталон"
       },
-      "thresholds": {
-        "ok": 10,
-        "warn": 20
+      {
+        "field": "object_type",
+        "op": "notin",
+        "values": [
+          "Машино-место",
+          "Кладовка",
+          "Коммерческая недвижимость"
+        ]
       }
-    }
-  },
-  {
-    "key": "mr_object",
-    "title": "MR Group — карточка лота",
-    "external": true,
-    "url": "https://www.mr-group.ru/api/realty/objects/{value}",
-    "split_url_template": "https://www.mr-group.ru/api/realty/objects/{value}",
-    "split_param": "",
-    "split_values_from": "mr_objects_list",
-    "split_values_field": "code",
-    "concurrency": 4,
-    "page_size_param": "",
-    "page_number_param": "",
-    "data_path": [
-      "product"
     ],
-    "id_field": "id",
-    "name_field": "name",
-    "headers": {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-      "Accept": "application/json, text/plain, */*",
-      "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
-      "Referer": "https://www.mr-group.ru/realty/"
+    "min_group_size": 5,
+    "thresholds": {
+      "ok": 10,
+      "warn": 20
     },
-    "mapping": {
-      "id": "id",
-      "code": "code",
-      "number": "number",
-      "floor": "floor",
-      "rooms_number": "rooms_number",
-      "area": "area",
-      "price": "price",
-      "meter_price": "meter_price",
-      "ceiling_height": "ceiling_height",
-      "status": "status.name",
-      "decoration": "decoration.name",
-      "project_code": "project.code",
-      "project_name": "project.name",
-      "building_code": "building.code",
-      "building_name": "building.name",
-      "deadline": "building.deadline",
-      "category_code": "category.code"
-    },
-    "numeric_fields": [
-      "area",
-      "floor",
-      "price",
-      "meter_price",
-      "ceiling_height"
-    ],
-    "group_fields": [
-      "project_code",
-      "building_code",
-      "status"
-    ],
-    "track_fields": [
-      "price",
-      "area",
-      "status"
-    ],
-    "required_fields": [
-      "id",
-      "code"
-    ],
-    "pagination_strategy": "stop",
-    "parse_strategy": "json_path"
+    "filter_left": [
+      {
+        "field": "title_type",
+        "op": "notin",
+        "values": [
+          "Машино-место",
+          "Кладовка",
+          "Коммерческая недвижимость"
+        ]
+      }
+    ]
   }
-]
+}

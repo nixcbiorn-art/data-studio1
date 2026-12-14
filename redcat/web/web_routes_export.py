@@ -6,9 +6,29 @@ from redcat.data import dataops
 from redcat.quality import completeness
 from redcat.data import field_labels
 from redcat.data import studio_store as store
-from redcat.web.web_config import HISTORY_DIR, OUTPUT_DIR, STUDIO_DB
+from redcat.web.web_config import DATA_DB, HISTORY_DIR, OUTPUT_DIR, STUDIO_DB
 from redcat.web.web_crosscheck import _cross_check_report
 from redcat.web.web_data import db_for_table, decorate, id_field_for, load_specs, resolve_sql_db
+from redcat.web.web_http_util import sanitize_filename
+
+
+def union_columns(rows, base=()) -> list:
+    """Колонки для выгрузки: ВСЕ ключи всех строк, в порядке первого появления.
+
+    `base` ставится гарантированно в начало (заголовки, которые должны быть на
+    месте даже при пустых строках). Нужно там, где у строк плавающий набор
+    полей — например, в сверке источников метрики есть только у части пар:
+    `list(rows[0].keys())` обрезал файл до колонок первой строки, и значения
+    остальных строк исчезали молча (csv.DictWriter пишет только fieldnames).
+    """
+    out = list(dict.fromkeys(base))
+    seen = set(out)
+    for r in rows or []:
+        for key in r:
+            if key not in seen:
+                seen.add(key)
+                out.append(key)
+    return out
 
 
 class ExportRoutes:
@@ -41,6 +61,23 @@ class ExportRoutes:
             cols = ["source", "record_id", "field", "old_value", "new_value",
                     "author", "note", "ts"]
             name = f"edits_{stamp}"
+
+        elif what == "edit_audit":
+            # Ревизия правок (redcat.data.edit_audit): какие из них после
+            # пересбора никуда не ложатся и почему. /api/export?what=edits
+            # отдаёт все правки подряд и молчит про мёртвые — разборщику
+            # первоисточника нужен список с причинами, а не весь журнал.
+            from redcat.data import edit_audit
+            source = one("source") or ""
+            res = edit_audit.audit_edits(STUDIO_DB, DATA_DB, source=source or None)
+            rows = edit_audit.to_csv_rows(res)
+            if res.get("reason"):
+                # пустой файл без причины читается как «проблем нет», а это
+                # неправда: ревизия вообще не проводилась
+                rows = [{"источник": "", "причина": "ревизия не выполнена",
+                         "запись": "", "поля": res["reason"], "правок": 0}]
+            cols = ["источник", "причина", "запись", "поля", "правок"]
+            name = f"edit_audit_{source}_{stamp}" if source else f"edit_audit_{stamp}"
 
         elif what == "sql":
             db_path = resolve_sql_db(one("db", "redcat"))
@@ -111,7 +148,7 @@ class ExportRoutes:
                         row[f"{lf} справа"] = m.get("right")
                         row[f"{lf} Δ%"] = m.get("diff_pct")
                     rows.append(row)
-            cols = list(rows[0].keys()) if rows else ["класс", "название"]
+            cols = union_columns(rows, base=("класс", "название"))
             name = f"cross_check_{source}_{stamp}"
 
         else:
@@ -131,5 +168,9 @@ class ExportRoutes:
         else:
             body = ("\ufeff" + dataops.to_csv(rows, cols)).encode("utf-8")
             ctype, ext = "text/csv; charset=utf-8", "csv"
+        # name собран из query-параметров (?table=, ?source=, ?db=) и уходит в
+        # заголовок Content-Disposition: без фильтра вместе с именем можно
+        # было передать собственный заголовок или кусок ответа.
+        safe_name = sanitize_filename(name, "export")
         self._send(body, 200, ctype, {
-            "Content-Disposition": f'attachment; filename="{name}.{ext}"'})
+            "Content-Disposition": f'attachment; filename="{safe_name}.{ext}"'})

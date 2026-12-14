@@ -101,7 +101,9 @@ def _index() -> dict:
     idx: dict = {}
     for cat, info in _load().items():
         pr = int(info.get("priority", 0))
-        for syn in info.get("canonical", []):
+        # Имя раздела — тоже синоним самого себя: иначе колонка `latitude`
+        # не распознавалась бы, хотя раздел `latitude` в словаре есть.
+        for syn in list(info.get("canonical", [])) + [cat]:
             key = normalize_name(syn)
             if not key:
                 continue
@@ -167,6 +169,121 @@ def _value_type(v) -> str:
 
 
 # ──────────────────────────────────────────────────────────────
+#  Токены и основы слов
+# ──────────────────────────────────────────────────────────────
+_BOOL_PREFIXES = ("is_", "has_", "have_", "no_", "not_", "can_", "need_",
+                  "with_", "is_not_")
+# Окончания, которые не несут смысла для распознавания имени поля.
+_SUFFIXES = ("ies", "es", "ov", "ev", "am", "ogo", "ye", "aya", "iy", "oy",
+             "ie", "oe", "ee", "ami", "ah", "u", "y", "a", "e", "i", "o", "s")
+_MIN_STEM = 5
+
+
+def _stem(word: str) -> str:
+    """Укорачивает слово до основы, пригодной для сравнения токенов имён полей.
+
+    Суффиксы перебираются от длинных к коротким: иначе `categories`
+    теряло одну букву (`categorie`) и переставало совпадать с `category`, а
+    множественное число — самый частый вид имени поля в фиде.
+    """
+    w = (word or "").strip("_")
+    if len(w) <= _MIN_STEM + 1:
+        return w
+    if w.endswith("ies") and len(w) - 3 >= _MIN_STEM - 2:
+        return w[: -3] + "y"
+    for suf in sorted(_SUFFIXES, key=len, reverse=True):
+        if w.endswith(suf) and len(w) - len(suf) >= _MIN_STEM:
+            return w[: -len(suf)]
+    return w
+
+
+def _tokens_of(name: str) -> list:
+    parts = [p for p in (name or "").split("_") if len(p) >= 2]
+    return parts
+
+
+_token_index_cache = None
+_token_index_src = None
+
+
+def _token_index() -> dict:
+    """Слово → категория. Строится из канонических имён, разложенных по токенам.
+
+    Раздел словаря сам признаётся своим синонимом: иначе колонка `latitude`
+    не распознавалась, хотя раздел `latitude` в словаре есть.
+    """
+    global _token_index_cache, _token_index_src
+    src = _load()
+    if _token_index_cache is not None and _token_index_src is src:
+        return _token_index_cache
+    idx: dict = {}
+    for cat, info in src.items():
+        pr = int(info.get("priority", 0))
+        names = list(info.get("canonical") or []) + [cat]
+        for syn in names:
+            for tok in _tokens_of(normalize_name(syn)):
+                if len(tok) < 3:
+                    continue
+                key = _stem(tok)
+                if len(key) < _MIN_STEM:
+                    continue
+                old = idx.get(key)
+                if old is None or pr > old[1]:
+                    idx[key] = (cat, pr)
+    _token_index_cache, _token_index_src = idx, src
+    return idx
+
+
+# Категории, описывающие ФОРМУ значения. Если такое слово есть в имени поля,
+# оно важнее названия сущности: housing_complex_slug — это slug, а не комплекс,
+# estate_url — ссылка, а не объект.
+_FORM_CATEGORIES = ("slug", "url", "images", "phone", "email", "currency",
+                    "unit", "attachment", "technical")
+
+
+def _match_form_qualifier(name: str):
+    """Слово, задающее форму значения, перекрывает название сущности."""
+    idx = _index()
+    tokens = _tokens_of(name)
+    best = None
+    for tok in tokens:
+        for cat in _FORM_CATEGORIES:
+            if tok == cat or (len(tok) >= 4 and cat.startswith(tok)) \
+                    or (len(tok) > len(cat) and tok.startswith(cat)):
+                if best is None or len(cat) > len(best[0]):
+                    best = (cat, len(tok))
+    if best:
+        return best[0], 0.7, "qualifier"
+    return None
+
+
+def _match_tokens(name: str):
+    """Имя поля по частям: mortgage_payment → mortgage, area_kitchen → kitchen."""
+    idx = _token_index()
+    hits = []
+    for tok in _tokens_of(name):
+        stem = _stem(tok)
+        if len(stem) < _MIN_STEM:
+            continue
+        hit = idx.get(stem)
+        if hit:
+            hits.append((hit[0], hit[1], tok))
+    if not hits:
+        return None
+    # Главная часть речи — та, что приоритетнее: `price_per_unit` это цена,
+    # а не единица; `kitchen_area` — площадь, а не кухня.
+    best = max(hits, key=lambda h: (h[1], len(h[2])))
+    return best[0], 0.62, "token"
+
+
+def _strip_bool_prefix(name: str):
+    for pfx in _BOOL_PREFIXES:
+        if name.startswith(pfx) and len(name) > len(pfx) + 2:
+            return name[len(pfx):]
+    return None
+
+
+# ──────────────────────────────────────────────────────────────
 #  Классификация поля
 # ──────────────────────────────────────────────────────────────
 def detect_by_value(value) -> str | None:
@@ -221,11 +338,39 @@ def classify_full(field: str, value=None) -> tuple:
         if best_cat is not None:
             return best_cat, 0.75, "suffix"
 
+    # Булевы префиксы: is_euro, has_terrace, can_work — это флаг, даже если
+    # остальная часть имени словарю неизвестна.
+    stripped = _strip_bool_prefix(n) if n else None
+    if stripped:
+        hit = _match_tokens(stripped)
+        if hit:
+            return hit[0], 0.6, "prefix+token"
+        return "flag", 0.55, "prefix"
+
+    # Квалифицирующее слово формы — раньше свободного перебора по подстроке:
+    # перебор возвращает первое попавшееся совпадение и потому путает сущность
+    # с формой (housing_complex_slug → complex).
+    if n and "_" in n:
+        qual = _match_form_qualifier(n)
+        if qual:
+            return qual
+
     if n:
         idx = _index()
+        best_cat, best_prio, best_len = None, -1, 0
         for syn, (cat, pr) in idx.items():
             if len(syn) >= 5 and ("_" + syn + "_") in ("_" + n + "_"):
-                return cat, 0.6, "substring"
+                if pr > best_prio or (pr == best_prio and len(syn) > best_len):
+                    best_cat, best_prio, best_len = cat, pr, len(syn)
+        if best_cat is not None:
+            return best_cat, 0.6, "substring"
+
+    # По токенам — слабее целого совпадения, но сильнее догадки по значению:
+    # mortgage_payment, area_kitchen, sales_agent_organization.
+    if n and "_" in n:
+        hit = _match_tokens(n)
+        if hit:
+            return hit
 
     by_value = detect_by_value(value) if value is not None else None
     if by_value:
@@ -431,7 +576,10 @@ def suggest_spec_fields(flat_or_flats, max_numeric: int = 20,
                        if "name_field" in c["roles"]
                        and c["field"] != id_field
                        and not c["is_display"]]
-    name_field = _pick_top(name_candidates) or id_field
+    # name_field. Пустое имя честнее id: подставлять идентификатор в роль
+    # названия нельзя — на 57 спеках из 179 это давало name_field == id_field,
+    # и колонка «name» показывала номер записи вместо названия.
+    name_field = _pick_top(name_candidates) or ""
 
     # numeric_fields
     numeric_candidates = []
@@ -675,6 +823,8 @@ def suggest_checks(spec_fields: dict) -> list:
 #  CLI
 # ──────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     import sys
     if not sys.argv[1:]:
         cats = _load()

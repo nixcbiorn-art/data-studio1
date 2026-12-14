@@ -21,6 +21,16 @@ from redcat.bot.tg_common import HERE, LOG, REPORTS
 # что детали смотри в приложении.
 FILL_MAX_ROWS_FOR_RECORDS = 30000
 
+
+def _qident(name: str) -> str:
+    """Удваивает двойные кавычки в имени таблицы для SQL-интерполяции.
+
+    Имя таблицы приходит из callback_data / sqlite_master. БД открывается
+    только на чтение, но кавычку в идентификаторе всё равно надо экранировать,
+    иначе имя с " сломает запрос (и потенциально откроет SQL-инъекцию).
+    """
+    return str(name).replace('"', '""')
+
 def _load_specs_safe() -> dict:
     """Спеки источников. Нужны для весов и «обязательных» полей."""
     try:
@@ -83,7 +93,7 @@ def _fill_all_tables() -> list:
                 c2 = _sq2.connect(f"file:{db}?mode=ro", uri=True)
                 try:
                     n = c2.execute(
-                        f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+                        f'SELECT COUNT(*) FROM "{_qident(name)}"').fetchone()[0]
                 finally:
                     c2.close()
             except Exception:
@@ -132,7 +142,10 @@ def _fill_table_detailed(table: str, specs: dict,
             sys.path.insert(0, str(HERE))
         from redcat.quality import completeness as _cm
     except Exception as e:
-        return f"❌ completeness недоступен: {e}"
+        # Текст идёт в сообщение с parse_mode=HTML — экранируем, иначе
+        # Telegram отклонит всё сообщение и пользователь не увидит даже
+        # причины отказа.
+        return f"❌ completeness недоступен: {_html_escape(f'{type(e).__name__}: {e}')}"
 
     db = _db_for_table(table)
     spec = specs.get(table)
@@ -140,7 +153,8 @@ def _fill_table_detailed(table: str, specs: dict,
     try:
         fields = _cm.completeness_by_field(db, table)
     except Exception as e:
-        return f"❌ Не смог прочитать «{table}»: {type(e).__name__}: {e}"
+        return (f"❌ Не смог прочитать «{_html_escape(table)}»: "
+                f"{_html_escape(f'{type(e).__name__}: {e}')}")
 
     for f in fields:
         f["kind"] = _cm._kind(f["field"], spec)
@@ -180,7 +194,7 @@ def _fill_table_detailed(table: str, specs: dict,
         c = _sq.connect(f"file:{db}?mode=ro", uri=True)
         try:
             rows_count = c.execute(
-                f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                f'SELECT COUNT(*) FROM "{_qident(table)}"').fetchone()[0]
         finally:
             c.close()
     except Exception:
@@ -262,12 +276,15 @@ def _fill_keyboard() -> dict | None:
     if not tables:
         return None
     rows = []
-    for t in tables[:20]:
+    for i, t in enumerate(tables[:20]):
         label = t["name"]
         if len(label) > 50:
             label = label[:49] + "…"
-        rows.append([{"text": label,
-                      "callback_data": f"fill:table:{t['name']}"}])
+        # callback_data ограничен 64 байтами, поэтому в data кладём индекс
+        # таблицы в _fill_all_tables(), а не её имя (длинные имена влезали
+        # в кнопку и рвали лимит). Таблицы в списке упорядочены, индекс
+        # стабилен между сборкой клавиатуры и обработкой клика.
+        rows.append([{"text": label, "callback_data": f"fill:idx:{i}"}])
     rows.append([{"text": "🔄 Обновить",
                   "callback_data": "fill:refresh"}])
     return {"inline_keyboard": rows}
@@ -277,9 +294,20 @@ def _handle_fill_callback(token: str, chat_id: str, cb_id: str,
     """Обрабатывает клики по кнопкам /fill."""
     parts = data.split(":", 2)
     action = parts[1] if len(parts) > 1 else ""
+    ref = parts[2] if len(parts) > 2 else ""
 
-    if action == "table" and len(parts) > 2:
-        table = parts[2]
+    if action in ("idx", "table") and ref:
+        if action == "idx":
+            # Ищем таблицу по индексу — имя не лежит в callback_data.
+            tables = _fill_all_tables()
+            try:
+                table = tables[int(ref)]["name"]
+            except (ValueError, IndexError):
+                answer_callback(token, cb_id, "кнопка устарела, обновите /fill")
+                return
+        else:
+            # Обратная совместимость: старый формат fill:table:<имя>.
+            table = ref
         answer_callback(token, cb_id, f"считаю «{table}»…")
         specs = _load_specs_safe()
         body = _fill_table_detailed(table, specs)

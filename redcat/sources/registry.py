@@ -31,6 +31,7 @@ from redcat.sources.reg_core import (  # noqa: F401
     load_from_dir,
     _spec_from_dict,
     env_params,
+    mask_url_secrets,
 )
 from redcat.sources.reg_preprocessors import (  # noqa: F401
     PREPROCESSORS,
@@ -41,13 +42,21 @@ from redcat.sources.reg_preprocessors import (  # noqa: F401
     _osnova_flats,
     _mr_flats,
     _extract_estates,
+    _mr_object_card,
     _fast_apartments,
+    _fast_apartments_by_hc,
+    _crm_counters_row,
+    _crm_parsing_overview_rows,
+    _crm_parsing_overview_link_rows,
 )
 from redcat.sources.reg_parsers import (  # noqa: F401
     PARSERS,
     register_parser,
     _xml_elem_to_dict,
+    _json_body,
+    _as_total,
     _parse_json_path,
+    _parse_json_object,
     _parse_xml_tag,
     _parse_next_data,
     _parse_embedded_json,

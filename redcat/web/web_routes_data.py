@@ -8,8 +8,22 @@ from redcat.data import dataops
 from redcat.sources import hc_aliases
 from redcat.data import studio_store as store
 from redcat.web.web_config import DATA_DB, EXTERNAL_DB, STUDIO_DB
-from redcat.web.web_data import db_for_table, decorate, id_field_for, load_specs, name_field_for, runs_history
+from redcat.web.web_data import _read_reason, db_for_table, decorate, id_field_for, load_specs, name_field_for, runs_history
 from redcat.web.web_telegram import token_status
+
+
+def _runs_meta() -> dict:
+    """Счётчик запусков для meta: «0» должно уметь объясниться.
+
+    Нулевое число запусков при сломанной базе выглядит как «сбор не
+    запускался», и человек идёт запускать то, что уже запускалось. Если
+    история не прочиталась — рядом ложится причина.
+    """
+    out = {"runs": len(runs_history(limit=500))}
+    reason = _read_reason("runs_history")
+    if reason:
+        out["runs_reason"] = reason
+    return out
 
 
 class DataRoutes:
@@ -50,8 +64,12 @@ class DataRoutes:
                          "browser": getattr(s, "fetch_mode", "http") == "browser",
                          "has_cross_check": bool(getattr(s, "cross_check", None))}
                         for s in specs.values()],
+            # пустой список источников бывает и потому, что каталог не
+            # разобран: без этой строки интерфейс выглядит как приложение
+            # без единого источника
+            "sources_error": None if specs else _read_reason("load_specs"),
             "aliases_total": hc_aliases.count(),
-            "runs": len(runs_history(limit=500)),
+            **_runs_meta(),
             "server_time": datetime.now().isoformat(timespec="seconds"),
         }
 

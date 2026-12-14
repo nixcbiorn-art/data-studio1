@@ -92,15 +92,28 @@ def _txt(v):
 
 try:
     from redcat.sources.name_normalizer import normalize as _hc_norm
+    from redcat.sources import hc_aliases as _hc_alias
 except ImportError:                      # модуль лежит не рядом — работаем как раньше
     _hc_norm = None
+    _hc_alias = None
 
 
 def _nm(v):
-    """Название ЖК: «ЖК Скай» и «Скай» — одно и то же. Для застройщика не годится."""
+    """Название ЖК: «ЖК Скай» и «Скай» — одно и то же. Для застройщика не годится.
+
+    Словарь соответствий hc_aliases.json раньше в сверке не участвовал: ключом
+    была одна нормализация, и записанные синонимы ничего не меняли. Теперь ключ —
+    canon (нормализация + синоним); при недоступном словаре остаётся прежнее.
+    """
     if _hc_norm is None:
         return _txt(v)
-    return _hc_norm(v) or _txt(v)
+    base = _hc_norm(v) or _txt(v)
+    if _hc_alias is None or not base:
+        return base
+    try:
+        return _hc_alias.apply(v) or base
+    except Exception:                    # словарь сломан — сверка не должна падать
+        return base
 
 
 def _date(v):
@@ -189,7 +202,15 @@ def reconcile(apartments, directory, *, slice_mode=False, min_price_complete=Fal
     if not directory:
         add(WARNING, "Справочник ЖК пуст — сверять не с чем.",
             "Соберите источник housing_complexes (запуск без --only).")
-    if not apartments or not directory:
+    elif not dir_ids:
+        # справочник непустой, но ни у одной записи нет валидного id
+        # (например, idCard=None у всех) — сравнение всё равно невозможно,
+        # а дальше деление len(...)/len(dir_ids) дало бы ZeroDivisionError
+        add(WARNING, "В справочнике нет ни одной записи с валидным id — "
+                     "сверять не с чем.",
+            "Проверьте поле id источника housing_complexes: возможно, оно "
+            "переименовано или не собирается.")
+    if not apartments or not dir_ids:
         return {"checks": checks, "rows": rows, "counts": _counts(checks),
                 "summary": {"apartments": len(apartments), "hc_in_data": 0,
                             "hc_in_directory": len(dir_ids)}}
@@ -477,4 +498,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     sys.exit(main())

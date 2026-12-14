@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedCat — стенд контент-менеджера</title>
+<style>
+/* Нарочно в одном файле: стенд локальный, внешних зависимостей у него нет,
+   и «упал CDN — не работает стенд» здесь недопустимо. */
+:root{
+  --accent:#e2551f; --accent-soft:#fdece4; --ink:#1f2430; --muted:#7b8494;
+  --line:#e6e8ee; --bg:#f5f6f8; --card:#fff; --ok:#1f8f4e; --warn:#b8860b;
+  --bad:#c0392b; --edit:#fff6d9; --edit-line:#e8c66a; --radius:14px;
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+     background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}
+.app{display:grid;grid-template-columns:236px 1fr;min-height:100vh}
+aside{background:var(--card);border-right:1px solid var(--line);padding:16px 12px;
+      display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px}
+.brand i{width:22px;height:22px;border-radius:6px;background:var(--accent);display:inline-block;position:relative}
+.brand i::after{content:"";position:absolute;left:5px;top:6px;width:12px;height:10px;
+  border:2px solid #fff;border-bottom:none;border-radius:6px 6px 0 0}
+.brand small{display:block;font-weight:500;font-size:11px;color:var(--muted)}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;justify-content:space-between;align-items:center;gap:8px;
+  width:100%;text-align:left;border:0;background:none;padding:9px 10px;border-radius:9px;
+  font:inherit;color:var(--ink);cursor:pointer}
+.nav button:hover{background:#f2f3f6}
+.nav button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+/* Длинное имя таблицы не должно съедать счётчик строк: имя режем многоточием. */
+.nav button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav button b{font-weight:500;font-size:12px;color:var(--muted);flex:0 0 auto}
+.grp{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+     margin:0 0 4px 10px}
+main{padding:18px 22px 60px;min-width:0}
+.head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.head h1{font-size:20px;margin:0}
+.head .sub{color:var(--muted);font-size:13px}
+.spacer{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+      padding:14px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea,button{font:inherit;color:inherit}
+input[type=text],input[type=search],select,textarea{
+  border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 9px;min-width:0}
+input[type=search]{width:260px}
+textarea{width:100%;min-height:96px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:#c9cedb}
+button.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.pri:hover{filter:brightness(1.05)}
+button.gh{border-color:transparent;background:none;color:var(--muted)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;background:#eef0f4;
+     font-size:12px;color:var(--muted)}
+.tag.ed{background:var(--edit);color:#7a5c00;border:1px solid var(--edit-line)}
+.tag.st{background:#e8f0fe;color:#2a4b8d}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+th{position:sticky;top:0;background:#fafbfc;z-index:1;white-space:nowrap;font-weight:600}
+th a{color:var(--ink);text-decoration:none}
+td.n{white-space:nowrap;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+td.edited{background:var(--edit)}
+tbody tr:hover{background:#fbfcfe}
+.pager{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px;margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.metric{background:#fafbfc;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.metric b{display:block;font-size:19px;font-weight:600}
+.metric span{color:var(--muted);font-size:12px}
+.hero{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
+/* min-width:0 обязателен: без него широкая дочерняя таблица (лоты, корпуса)
+   растягивает ячейку сетки за пределы карточки и лезет в правую колонку. */
+.hero>*{min-width:0}
+@media (max-width:1100px){.hero{grid-template-columns:1fr}}
+.hero img{width:100%;height:290px;object-fit:cover;border-radius:12px;background:#eceef2}
+.kids{margin-top:14px}
+.kids .scroll{max-height:300px;border:1px solid var(--line);border-radius:10px}
+h2{font-size:16px;margin:0 0 8px}
+h3{font-size:14px;margin:16px 0 6px;color:var(--muted);font-weight:600}
+.muted{color:var(--muted)}
+.err{color:var(--bad)}
+.ok{color:var(--ok)}
+.modal{position:fixed;inset:0;background:rgba(24,28,38,.42);display:none;
+       align-items:center;justify-content:center;padding:24px;z-index:50}
+.modal.on{display:flex}
+.modal .box{background:#fff;border-radius:16px;max-width:1000px;width:100%;max-height:86vh;
+            display:flex;flex-direction:column;overflow:hidden}
+.modal .bd{padding:14px 18px;overflow:auto}
+.modal .ft{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center}
+.scroll{overflow:auto}
+pre{background:#fafbfc;border:1px solid var(--line);border-radius:10px;padding:10px;
+    font-size:12px;white-space:pre-wrap;word-break:break-word}
+mark{background:#ffe9a8}
+/* ── витрина «как в каталоге»: сетка карточек ЖК ───────────── */
+.catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.ccard{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#fff;
+       cursor:pointer}
+.ccard:hover{box-shadow:0 8px 26px rgba(20,24,33,.12)}
+.ccard .ph{position:relative;height:186px;background:#eceef2}
+.ccard .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.pct{position:absolute;right:10px;top:10px;background:var(--accent);color:#fff;
+     font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px}
+.ccard .bd{padding:12px 14px 14px}
+.ccard h4{margin:0;font-size:16px;font-weight:600}
+.ccard .dev{color:var(--accent);font-size:13px;margin-top:3px}
+.ccard .addr{color:var(--muted);font-size:13px;margin:4px 0 10px;
+             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crow{display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0}
+.crow i{font-style:normal;background:#eef0f4;border-radius:8px;padding:1px 8px;
+        font-size:12px;color:#445066;min-width:34px;text-align:center}
+.crow b{margin-left:auto;font-weight:600;white-space:nowrap}
+.crow em{font-style:normal;color:var(--muted);font-size:12px;white-space:nowrap}
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:6px 14px;
+      font:inherit;font-size:13px;cursor:pointer}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+/* Чипы «чего нет»: счётчик — это число комплексов без значения. Неактивные с
+   нулём приглушены: кликнуть можно, но экрана они не добавят. */
+.chips-label{color:var(--muted);font-size:12.5px}
+.chip.lack em{font-style:normal;color:var(--muted);font-size:12px;margin-left:6px}
+.chip.lack.on em{color:#ffe3d6}
+.chip.lack.zero{opacity:.5}
+/* ── подъезды и квартиры внутри карточки ───────────────────── */
+.ent{border:1px solid var(--line);border-radius:12px;margin:8px 0;overflow:hidden}
+.ent>summary{padding:10px 12px;cursor:pointer;display:flex;gap:10px;align-items:center;
+             background:#fafbfc;font-size:13px;list-style:none}
+.ent>summary::-webkit-details-marker{display:none}
+.ent>summary::before{content:"▸";color:var(--muted)}
+.ent[open]>summary::before{content:"▾"}
+.ent .bd{padding:0 12px 10px}
+/* ── источник данных ЖК ───────────────────────────────────────
+   Виртуальная колонка таблицы и блок в карточке. Адреса фидов бывают
+   длинными (токены в query), поэтому в ячейке строка режется, а в карточке
+   переносится: полный адрес всё равно остаётся в title/ссылке. */
+.src-cell{max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srcbox{margin-top:14px;border:1px solid var(--line);border-radius:12px;
+        padding:10px 12px;background:#fafbfc}
+.srcbox h3{margin:0 0 6px}
+.srcbox p{margin:0}
+.src-item{padding:7px 0;border-bottom:1px dashed var(--line)}
+.src-item:last-child{border-bottom:0;padding-bottom:0}
+.src-item .meta{color:var(--muted);font-size:12px}
+.src-item .u{font-family:ui-monospace,Consolas,monospace;font-size:12px;
+             word-break:break-all;margin-top:3px}
+.src-item .u a{color:inherit}
+.src-item .u a:hover{color:var(--accent)}
+.ccard .src{color:var(--muted);font-size:12px;margin:-4px 0 8px;
+            overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><i></i><div>RedCat<small>стенд контент-менеджера</small></div></div>
+    <div>
+      <p class="grp">Данные</p>
+      <div class="nav" id="navTables"></div>
+    </div>
+    <div>
+      <p class="grp">Работа</p>
+      <div class="nav">
+        <button data-view="catalog">Каталог</button>
+        <button data-view="card" class="on">Карточка</button>
+        <button data-view="table">Таблица</button>
+        <button data-view="batches">Журнал правок <b id="bcount"></b></button>
+        <button data-view="import">Загрузка <b id="icount"></b></button>
+      </div>
+    </div>
+    <div class="muted" style="font-size:11px;margin-top:auto">
+      Собранные базы открываются только на чтение.<br>
+      Правки лежат в <code>stand.db</code>, в студию уезжают по кнопке.
+      <div id="studioNote" style="margin-top:6px"></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="head">
+      <div>
+        <h1 id="title">—</h1>
+        <div class="sub" id="subtitle"></div>
+      </div>
+      <div class="spacer"></div>
+      <input type="search" id="q" placeholder="Поиск по таблице">
+      <button id="btnFilter">Фильтры</button>
+      <button id="btnCols">Столбцы</button>
+      <button id="btnFields">Поля CSV</button>
+      <button id="btnExport">Выгрузить CSV</button>
+      <button id="btnReload" class="gh">↻</button>
+    </div>
+
+    <div class="card" id="filterBox" hidden>
+      <div class="row" id="filterRows"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnAddFilter">+ условие</button>
+        <button class="pri" id="btnApplyFilter">Применить</button>
+        <button id="btnClearFilter">Сбросить</button>
+      </div>
+    </div>
+
+    <!-- КАТАЛОГ -->
+    <section id="viewCatalog" hidden>
+      <div class="chips">
+        <button class="chip on" data-sort="name">По названию</button>
+        <button class="chip" data-sort="min_price_apartments">Дешевле</button>
+        <button class="chip" data-sort="deadline">Сдача</button>
+        <button class="chip" data-sort="total_apartments">Больше лотов</button>
+        <button class="chip" id="catSel" hidden>Только выбранное</button>
+        <span class="muted" id="catInfo"></span>
+      </div>
+      <!-- Фильтры «чего нет»: счётчик считает по всем ЖК, а не по странице,
+           поэтому «нет описания 78» — это работа на 78 комплексов. -->
+      <div class="chips" id="lackChips">
+        <span class="chips-label">чего нет:</span>
+        <span class="muted">считаю…</span>
+      </div>
+      <!-- «Мало данных» — не отсутствие, а ровно один элемент по показателю. -->
+      <div class="chips" id="lowChips">
+        <span class="chips-label">мало данных:</span>
+        <span class="muted">считаю…</span>
+      </div>
+      <!-- Регион: 47 субъектов — чипами тут не пользоваться, поэтому список.
+           Счётчик в подписи считает по всей базе и поверх правок, как и чипы. -->
+      <div class="chips" id="regionRow">
+        <span class="chips-label">регион:</span>
+        <select id="catRegion" title="фильтр по региону из справочника собранной базы">
+          <option value="">все регионы</option>
+        </select>
+        <span class="muted" id="regionInfo"></span>
+      </div>
+      <div class="catgrid" id="catGrid"></div>
+      <div class="pager" id="catPager" hidden>
+        <button id="catMore">Показать ещё</button>
+        <span class="muted" id="catShown"></span>
+      </div>
+    </section>
+
+    <!-- КАРТОЧКА -->
+    <section id="viewCard">
+      <div class="card" id="cardBox"><p class="muted">Выберите строку в таблице — здесь
+        появится карточка в стиле каталога: обложка, метрики, транспорт, корпуса и лоты.</p></div>
+    </section>
+
+    <!-- ТАБЛИЦА -->
+    <section id="viewTable" hidden>
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <label><input type="checkbox" id="selAll"> выбрать всё на странице</label>
+          <span class="tag" id="selInfo">ничего не выбрано</span>
+          <span class="muted" id="pageInfo"></span>
+        </div>
+        <div class="scroll" style="max-height:56vh">
+          <table id="tbl"></table>
+        </div>
+        <div class="pager">
+          <button id="prev">← назад</button>
+          <button id="next">вперёд →</button>
+          <select id="limit"></select>
+          <span id="range"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Массовое изменение</h2>
+        <div class="row">
+          <label>к кому применять:
+            <select id="scope">
+              <option value="selection">только выбранные строки</option>
+              <option value="filtered">вся выборка (поиск/фильтр)</option>
+            </select>
+          </label>
+          <label>поле <select id="mField"></select></label>
+          <label>правило <select id="mRule"></select></label>
+        </div>
+        <div class="row" id="mParams" style="margin-top:8px"></div>
+        <p class="muted" id="mHint"></p>
+        <div class="row">
+          <input type="text" id="mNote" placeholder="комментарий к пакету (видно в журнале)" style="flex:1">
+          <button class="pri" id="btnPreview">Предпросмотр</button>
+          <button id="btnApply" disabled>Применить</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ЖУРНАЛ -->
+    <section id="viewBatches" hidden>
+      <div class="card">
+        <h2>Журнал правок стенда</h2>
+        <p class="muted">Каждое массовое изменение — пакет. Его можно откатить целиком
+          или перенести в студию. Пока пакет не перенесён, его видят только здесь.</p>
+        <table id="batches"></table>
+      </div>
+    </section>
+
+    <!-- ИМПОРТ -->
+    <section id="viewImport" hidden>
+      <div class="card">
+        <h2>Загрузка файла</h2>
+        <p class="muted">CSV (запятая или <code>;</code>, UTF-8 или Windows-1251) и XLSX.
+          Файл попадает в свою таблицу стенда и ничего не затирает в собранных данных.</p>
+        <div class="row">
+          <input type="file" id="file" accept=".csv,.txt,.xlsx">
+          <input type="text" id="impName" placeholder="название набора (по умолчанию — имя файла)">
+          <button class="pri" id="btnImport">Загрузить</button>
+        </div>
+        <div id="impReport" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <h2>Загруженные наборы</h2>
+        <table id="imports"></table>
+      </div>
+      <div class="card" id="impRows" hidden></div>
+    </section>
+  </main>
+</div>
+
+<!-- Модалка предпросмотра / изменений пакета / столбцов -->
+<div class="modal" id="modal">
+  <div class="box">
+    <div class="bd" id="modalBody"></div>
+    <div class="ft" id="modalFoot"></div>
+  </div>
+</div>
+
+<script>
+const S = {db:'redcat', table:'', meta:null, offset:0, limit:100, q:'', filters:[],
+           sort:'', order:'asc', ids:new Set(), rows:[], view:'card', cols:null,
+           exportCols:null, exportColsFor:'',
+           preview:null, rules:[], batches:[], imports:[]};
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => (v===null||v===undefined?'':String(v))
+  .replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ── один файл, два места ──────────────────────────────────────
+   В продукте страница открывается как /stand.html и все запросы идут на
+   маршруты студии /api/stand/*; отдельный сервер на 8899 отдаёт её по «/»,
+   и там пути остаются прежними — /api/*. Различие проверяем по адресу
+   страницы, поэтому копий экрана не существует и расходиться ему нечем. */
+const IN_STUDIO = /\/stand\.html$/i.test(location.pathname);
+const API_BASE = IN_STUDIO ? '/api/stand' : '/api';
+const url = p => API_BASE + String(p).replace(/^\/api/, '');
+
+if (IN_STUDIO) {
+  // Общая шапка продукта — только внутри студии: на отдельном сервере ссылаться
+  // не на что, и вставлять её некуда.
+  const css = document.createElement('link');
+  css.rel = 'stylesheet'; css.href = '/_nav.css';
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = '/_nav.js';
+  document.head.appendChild(js);
+}
+
+async function api(path, opts) {
+  const r = await fetch(url(path), opts);
+  const t = await r.text();
+  let data; try { data = t ? JSON.parse(t) : {}; } catch(e) { data = {error:'не JSON: '+t.slice(0,200)}; }
+  if (!r.ok || data.error) throw new Error(data.error || ('HTTP '+r.status));
+  return data;
+}
+const post = (path, body) => api(path, {method:'POST',
+  headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+
+function fail(e){ toast(String(e.message||e), true); }
+function toast(text, bad){
+  let el = $('#toast');
+  if (!el) { el = document.createElement('div'); el.id='toast';
+    el.style.cssText='position:fixed;right:18px;bottom:18px;z-index:99;max-width:420px;'+
+      'padding:10px 14px;border-radius:12px;box-shadow:0 6px 24px rgba(20,24,33,.18);background:#fff';
+    document.body.appendChild(el); }
+  el.textContent = text;
+  el.style.border = '1px solid ' + (bad ? 'var(--bad)' : 'var(--line)');
+  el.style.color = bad ? 'var(--bad)' : 'var(--ink)';
+  clearTimeout(el._t); el._t = setTimeout(()=>el.remove(), bad ? 9000 : 4000);
+}
+
+/* ── шапка и навигация ─────────────────────────────────────── */
+async function boot(){
+  const ov = await api('/api/overview');
+  const rl = await api('/api/rules');
+  S.rules = rl.rules;
+  const byDb = {};
+  ov.tables.forEach(t => (byDb[t.db] = byDb[t.db]||[]).push(t));
+  let html = '';
+  Object.entries(byDb).forEach(([db, list]) => {
+    const title = (ov.databases.find(d=>d.db===db)||{}).title || db;
+    html += `<div class="grp" style="margin-top:10px">${esc(title)}</div>`;
+    list.forEach(t => { html += `<button data-db="${db}" data-table="${esc(t.table)}">
+        <span>${esc(t.table)}</span><b>${t.rows.toLocaleString('ru')}</b></button>`; });
+  });
+  $('#navTables').innerHTML = html;
+  $('#bcount').textContent = ov.stand.edits || '';
+  const sl = ov.studio_layer || {state:'ok'};
+  $('#studioNote').textContent =
+    sl.state === 'blocked' ? '⚠ правки студии сейчас не видны: ' + sl.detail :
+    sl.state === 'empty' ? 'правок из студии пока нет' : '';
+  $$('#navTables button').forEach(b => b.onclick = () => pickTable(b.dataset.db, b.dataset.table));
+  $('#limit').innerHTML = [50,100,250,500].map(n=>`<option ${n===S.limit?'selected':''}>${n}</option>`).join('');
+  const first = ov.tables.find(t=>t.table==='housing_complexes') || ov.tables[0];
+  if (first) await pickTable(first.db, first.table);
+  await loadBatches();
+}
+
+function setView(v){
+  S.view = v;
+  $$('.nav button[data-view]').forEach(b=>b.classList.toggle('on', b.dataset.view===v));
+  $('#viewCatalog').hidden = v!=='catalog';
+  $('#viewCard').hidden = v!=='card';
+  $('#viewTable').hidden = v!=='table';
+  $('#viewBatches').hidden = v!=='batches';
+  $('#viewImport').hidden = v!=='import';
+  if (v==='catalog') loadCatalog(true);
+  if (v==='batches') loadBatches();
+  if (v==='import') loadImports();
+}
+$$('.nav button[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+
+/* ── витрина «Каталог»: карточки ЖК, как в app.redcat-infra.ru ─ */
+const C = {offset:0, limit:24, total:0, cards:[], sort:'name', order:'asc', only:false,
+           sortNote:'', lack:[], flags:[], low:[], lowFlags:[], lackNote:'',
+           region:'', regionName:'', regions:[], regionSig:'', regionNote:'',
+           sourceLayer:null};
+
+async function loadCatalog(reset){
+  // Витрина всегда про ЖК: если человек пришёл из другой таблицы, сначала
+  // переключаемся на housing_complexes — иначе поиск и фильтры относятся не к тому.
+  if (S.table !== 'housing_complexes') { await pickTable('redcat','housing_complexes'); }
+  if (reset !== false) C.offset = 0;
+  $('#catSel').hidden = !S.ids.size;
+  const p = new URLSearchParams({db:'redcat', limit:C.limit, offset:C.offset});
+  if (S.q) p.set('q', S.q);
+  if (S.filters.length) p.set('filters', JSON.stringify(S.filters));
+  if (C.only && S.ids.size) p.set('ids', JSON.stringify([...S.ids]));
+  else { p.set('sort', C.sort); p.set('order', C.order==='desc'?'desc':'asc'); }
+  if (C.lack.length) p.set('lack', C.lack.join(','));
+  if (C.low.length) p.set('low', C.low.join(','));
+  if (C.region) p.set('region', C.region);
+  $('#catGrid').innerHTML = '<p class="muted">считаю цены по лотам…</p>';
+  let d;
+  try { d = await api('/api/catalog?'+p.toString()); }
+  catch(e){ $('#catGrid').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  C.total = d.total; C.cards = d.cards; C.sortNote = d.sort_note || '';
+  C.flags = d.lack_flags || []; C.lowFlags = d.low_flags || [];
+  C.lackNote = d.lack_scan_note || '';
+  // Сервер возвращает приведённый id региона — список строим по нему, чтобы
+  // подпись в селекте и реальная выдача не разошлись.
+  C.regions = d.regions || []; C.region = d.region || '';
+  C.regionName = d.region_name || ''; C.regionNote = d.region_note || '';
+  C.sourceLayer = d.source_layer;
+  renderCatalog();
+}
+
+function renderCatalog(){
+  $('#title').textContent = 'Каталог ЖК';
+  $('#subtitle').innerHTML = `карточки как в каталоге · ${C.total.toLocaleString('ru')}` +
+    (C.only ? ` · выбрано: ${S.ids.size}` : '');
+  $$('#viewCatalog .chip[data-sort]').forEach(b =>
+    b.classList.toggle('on', !C.only && b.dataset.sort===C.sort));
+  $('#catSel').classList.toggle('on', C.only);
+  renderLackChips();
+  renderLowChips();
+  renderRegion();
+  if (!C.cards.length) {
+    $('#catGrid').innerHTML = '<p class="muted">ни один ЖК не подошёл под ' +
+      (C.lack.length || C.low.length || C.region ? 'выбранные фильтры' : 'поиск/фильтры') + '.</p>';
+  } else {
+    $('#catGrid').innerHTML = C.cards.map(c=>{
+      const rows = (c.rows||[]).map(r=>`<div class="crow"><i>${esc(r.label)}</i>
+          <span>${r.min_price_formatted ? 'от '+esc(r.min_price_formatted)+' ₽' : 'цена по запросу'}</span>
+          <b>${r.count.toLocaleString('ru')} шт</b></div>`).join('');
+      const edited = Object.keys(c._edit_source||{}).length
+        ? '<span class="tag ed">правка</span>' : '';
+      return `<article class="ccard" data-id="${esc(c.id)}">
+        <div class="ph">${c.image?`<img src="${esc(c.image)}" alt="" loading="lazy"
+             onerror="this.remove()">`:''}${c.percent?`<span class="pct">${esc(c.percent)}%</span>`:''}</div>
+        <div class="bd"><h4>${esc(c.name)} ${edited}</h4>
+          <div class="dev">${esc(c.developer)}</div>
+          <div class="addr" title="${esc(c.address)}">${esc(c.address||'адрес не собран')}</div>
+          ${c.source
+            ? `<div class="src" title="${esc(c.source_urls)}">источник: ${esc(c.source)}</div>`
+            : `<div class="src">источник: ${C.sourceLayer === false
+                ? 'слой отчёта недоступен'
+                : C.sourceLayer === undefined
+                  ? 'слой не подключён — перезапустите студию'
+                  : 'в отчёте не найден'}</div>`}
+          ${rows || '<div class="crow muted">лотов в собранной базе нет</div>'}
+        </div></article>`;
+    }).join('');
+    $$('#catGrid .ccard').forEach(el => el.onclick = () => openComplex(el.dataset.id));
+  }
+  const shown = Math.min(C.offset + C.cards.length, C.total);
+  $('#catShown').textContent = `показано ${shown.toLocaleString('ru')} из ${C.total.toLocaleString('ru')}`;
+  $('#catPager').hidden = shown >= C.total;
+  updateExportHint();
+}
+
+async function openComplex(id){
+  setView('card');
+  await openCard(id);
+}
+
+/* Чипы «чего нет». Счётчик — по всем ЖК базы, а не по странице: «нет описания
+   78» значит «78 комплексов ждут текста». Отмеченные складываются через «и». */
+function renderLackChips(){
+  const box = $('#lackChips');
+  $('#catInfo').textContent = (C.sortNote ? C.sortNote + ' · ' : '') +
+    (C.region ? `${C.regionName || C.region} · ` : '') +
+    (C.lack.length ? `отсутствие: ${C.lack.join(', ')} · ` : '') +
+    (C.low.length ? `мало: ${C.low.join(', ')} · ` : '') +
+    (C.sourceLayer === false ? 'источник: слой отчёта недоступен · '
+      : C.sourceLayer === undefined
+        ? 'источник: слой не подключён — перезапустите студию · ' : '') +
+    (C.cards.length ? 'клик по карточке — детальная карточка' : '');
+  if (!box) return;
+  const chips = C.flags.map(f => `<button class="chip lack${C.lack.includes(f.key)?' on':''}` +
+      `${f.count?'':' zero'}" data-lack="${esc(f.key)}" ` +
+      `title="${esc(f.label)}: ${esc(f.hint||'')}${f.count?'':' · сейчас таких нет'}">` +
+      `${esc(f.label)} <em>${f.count.toLocaleString('ru')}</em></button>`).join('');
+  const reset = (C.lack.length || C.low.length || C.region)
+    ? '<button class="chip" id="lackReset">сбросить</button>' : '';
+  box.innerHTML = `<span class="chips-label">чего нет:</span>${chips}${reset}`;
+  $$('#lackChips .chip[data-lack]').forEach(b => b.onclick = () => {
+    const k = b.dataset.lack;
+    C.lack = C.lack.includes(k) ? C.lack.filter(x => x !== k) : [...C.lack, k];
+    C.only = false;
+    loadCatalog(true);
+  });
+  const r = $('#lackReset');
+  if (r) r.onclick = () => {
+    C.lack = []; C.low = []; C.region = ''; loadCatalog(true);
+  };
+}
+
+/* «Мало данных» — отдельная строка: ноль остаётся в «чего нет», сюда попадает
+   ровно один рендер, лот или лот с ненулевой ценой. */
+function renderLowChips(){
+  const box = $('#lowChips');
+  if (!box) return;
+  const chips = C.lowFlags.map(f => `<button class="chip low${C.low.includes(f.key)?' on':''}` +
+      `${f.count?'':' zero'}" data-low="${esc(f.key)}" ` +
+      `title="${esc(f.label)}: ${esc(f.hint||'')}${f.count?'':' · сейчас таких нет'}">` +
+      `${esc(f.label)} <em>${f.count.toLocaleString('ru')}</em></button>`).join('');
+  box.innerHTML = `<span class="chips-label">мало данных:</span>${chips ||
+    '<span class="muted">в этой базе пока нечего измерить</span>'}`;
+  $$('#lowChips .chip[data-low]').forEach(b => b.onclick = () => {
+    const k = b.dataset.low;
+    C.low = C.low.includes(k) ? C.low.filter(x => x !== k) : [...C.low, k];
+    C.only = false;
+    loadCatalog(true);
+  });
+}
+
+/* Регион: субъект один, а список длинный (47 подписей) — поэтому select, а не
+   чипы. Счётчики приходят вместе с витриной, отдельного запроса нет; ноль у
+   региона — это «в собранной базе там пока нет ЖК», а не сбой фильтра. */
+function renderRegion(){
+  const sel = $('#catRegion'), info = $('#regionInfo');
+  if (!sel) return;
+  if (C.regionNote) {                     // поля `region_id` в базе нет
+    sel.disabled = true; C.regionSig = '';
+    sel.innerHTML = '<option value="">фильтр недоступен</option>';
+    if (info) info.textContent = C.regionNote;
+    return;
+  }
+  sel.disabled = false;
+  if (!C.regions.length) {         // пустой список = считать нечего (или сервер старый)
+    sel.disabled = true; C.regionSig = '';
+    sel.innerHTML = '<option value="">регионы не найдены</option>';
+    if (info) info.textContent = 'сервер не прислал список регионов — для продукта ' +
+      'нужен перезапуск (studio.bat)';
+    return;
+  }
+  const sig = C.regions.map(r => r.id + ':' + r.count).join('|');
+  if (sig !== C.regionSig) {              // пересобираем только когда счётчики менялись
+    const all = C.regions.reduce((a, r) => a + r.count, 0);
+    sel.innerHTML = `<option value="">все регионы (${all.toLocaleString('ru')})</option>` +
+      C.regions.map(r => `<option value="${esc(r.id)}">${esc(r.name)} — ` +
+        `${r.count.toLocaleString('ru')}</option>`).join('');
+    C.regionSig = sig;
+  }
+  if (![...sel.options].some(o => o.value === C.region)) C.region = '';
+  sel.value = C.region;
+  if (info) info.textContent = C.region
+    ? `ЖК в выборке: ${C.total.toLocaleString('ru')}` : '';
+}
+$('#catRegion').onchange = () => {
+  C.region = $('#catRegion').value;
+  C.only = false;                         // «только выбранное» со своим регионом спорит
+  loadCatalog(true);
+};
+$('#catMore').onclick = () => { C.offset += C.limit; loadCatalog(false); };
+$('#catSel').onclick = () => { C.only = !C.only; loadCatalog(true); };
+$$('.chip[data-sort]').forEach(b => b.onclick = () => {
+  const desc = b.dataset.sort==='total_apartments';
+  C.sort = b.dataset.sort; C.order = desc ? 'desc' : 'asc'; C.only = false;
+  loadCatalog(true);
+});
+
+async function pickTable(db, table){
+  S.db = db; S.table = table; S.offset = 0; S.ids.clear(); S.q=''; S.filters=[]; S.sort='';
+  $('#q').value='';
+  await loadRows();
+  const m = S.meta;
+  $('#title').textContent = table;
+  $('#subtitle').innerHTML = `${esc(m.db_title||db)} · ${m.total.toLocaleString('ru')} строк · id: <code>${esc(m.id_field)}</code>`;
+  $('#mField').innerHTML = m.cols.filter(c=>!c.virtual)
+    .map(c=>`<option>${esc(c.name)}</option>`).join('');
+  $('#mRule').innerHTML = S.rules.map(r=>`<option value="${r.key}">${esc(r.label)}</option>`).join('');
+  renderParams(); renderFilters();
+  const first = S.rows[0];
+  if (first) await openCard(first[m.id_field]);
+}
+
+/* ── выборка ───────────────────────────────────────────────── */
+function qs(extra){
+  const p = new URLSearchParams({db:S.db, table:S.table, limit:S.limit, offset:S.offset});
+  if (S.q) p.set('q', S.q);
+  if (S.filters.length) p.set('filters', JSON.stringify(S.filters));
+  if (S.sort) { p.set('sort', S.sort); p.set('order', S.order); }
+  Object.entries(extra||{}).forEach(([k,v])=>p.set(k,v));
+  return p.toString();
+}
+/* Выгрузка = ровно то, что на экране. В таблице это её поиск и фильтры (они же
+   в `qs()`), в каталоге — фильтры витрины: регион, чипы «чего нет», поиск и
+   «только выбранное». Состав считает сервер тем же кодом, что и карточки
+   (`stand_catalog.showcase_scope`), поэтому «вижу 17» и «в файле 17» разойтись
+   не могут — а `scope=catalog` добавляет ещё и правило сортировок витрины.
+   Колонки — отдельный выбор: `fields` шлём, только когда отмечена часть полей. */
+function allCols(){ return S.meta ? S.meta.cols.map(c=>c.name) : []; }
+/* Виртуальные поля источника: их считает сервер из отчёта парсинга. Показать
+   и выгрузить их можно, а править/фильтровать/сортировать — нет: в SQL-таблице
+   таких колонок не существует, и запрос с ними честно ответил бы 400. */
+function virtualNames(){ return S.meta ? (S.meta.cols||[]).filter(c=>c.virtual).map(c=>c.name) : []; }
+function colMeta(name, page){ return ((page||S.meta||{}).cols||[]).find(c=>c.name===name) || {}; }
+function colLabel(name, page){ return colMeta(name, page).label || name; }
+function exportFields(){
+  /* null — «все колонки»: параметр не шлём, и решает сервер. Выбор привязан к
+     таблице: переключились на другую — снят, иначе `id` из `apartments` уехал бы
+     в выгрузку ЖК и сервер честно ответил бы 400. */
+  if (!S.exportCols || S.exportColsFor !== S.table) return null;
+  const all = allCols();
+  const keep = S.exportCols.filter(n => all.includes(n));
+  return keep.length && keep.length < all.length ? keep : null;
+}
+function exportScope(){
+  const p = new URLSearchParams({db: S.db, table: S.table, limit: '20000'});
+  if (S.q) p.set('q', S.q);
+  if (S.filters.length) p.set('filters', JSON.stringify(S.filters));
+  const bits = [];
+  if (S.q) bits.push(`поиск «${S.q}»`);
+  const fl = exportFields();
+  if (fl) { p.set('fields', fl.join(',')); bits.push(`поля: ${fl.length} из ${allCols().length}`); }
+  let where = S.table, n = (S.meta && S.meta.total) || 0;
+  if (S.view === 'catalog') {
+    p.set('scope', 'catalog');
+    where = 'ЖК'; n = C.total;
+    if (C.lack.length) p.set('lack', C.lack.join(','));
+    if (C.low.length) p.set('low', C.low.join(','));
+    if (C.region) p.set('region', C.region);
+    if (C.only && S.ids.size) {
+      p.set('ids', JSON.stringify([...S.ids]));
+      bits.push(`выбрано: ${S.ids.size}`);
+    } else {
+      p.set('sort', C.sort); p.set('order', C.order === 'desc' ? 'desc' : 'asc');
+      bits.push(`сортировка: ${C.sort}`);
+    }
+    if (C.region) bits.push(C.regionName || `регион ${C.region}`);
+    C.lack.forEach(k => bits.push((C.flags.find(f => f.key === k) || {}).label || k));
+    C.low.forEach(k => bits.push((C.lowFlags.find(f => f.key === k) || {}).label || k));
+  } else if (S.sort) {
+    p.set('sort', S.sort); p.set('order', S.order);
+  }
+  return {href: url('/api/export.csv?') + p.toString(), table: where,
+          filters: bits, total: n};
+}
+function updateExportHint(){
+  const b = $('#btnExport'), fb = $('#btnFields');
+  const all = allCols();
+  const chosen = exportFields();
+  // Кнопка выбора полей показывает своё решение: «все» и «3 из 62» выглядят по-
+  // разному, и человек видит, что файл будет не полным срезом базы, ещё до клика.
+  if (fb) {
+    fb.textContent = chosen ? `Поля CSV · ${chosen.length}` : 'Поля CSV · все';
+    fb.title = chosen ? `в файле ${chosen.length} колонк(и) из ${all.length}: ` +
+                        chosen.join(', ')
+                      : `в файле все колонки таблицы (${all.length}) — выберите часть`;
+  }
+  if (!b) return;
+  const sc = exportScope();
+  const fl = sc.filters.length ? ' · ' + sc.filters.join(' · ') : '';
+  // Кнопка говорит вслух, сколько строк уедет и по каким фильтрам: человек
+  // жмёт её уже с экраном в руках, а не с надеждой «а что вообще скачалось».
+  b.textContent = `Выгрузить CSV · ${sc.total.toLocaleString('ru')}`;
+  b.title = `в файле ${sc.table}: ${sc.total.toLocaleString('ru')} строк${fl}` +
+            ' — со значениями после правок стенда и студии';
+}
+async function loadRows(){
+  if (!S.table) return;
+  const page = await api('/api/rows?'+qs());
+  S.meta = page; S.rows = page.rows;
+  renderTable(page);
+  $('#pageInfo').textContent = page.edited_here ? `изменено стендом на странице: ${page.edited_here}` : '';
+}
+function shownCols(page){
+  const all = page.cols.map(c=>c.name);
+  const virt = page.cols.filter(c=>c.virtual).map(c=>c.name);
+  const defaults = () => {
+    const base = all.filter(n=>!virt.includes(n)).slice(0, 12);
+    // Источник — не 13-я колонка, а ответ на вопрос «откуда данные»: ставим
+    // его сразу после id и названия, иначе по умолчанию его не видно.
+    if (virt.includes('_источник')) base.splice(Math.min(2, base.length), 0, '_источник');
+    return base;
+  };
+  if (!S.cols) return defaults();
+  const kept = S.cols.filter(c=>all.includes(c));
+  // Выбор столбцов общий для таблиц; после перехода на другую в нём могли
+  // остаться только виртуальные поля источника. Пустая таблица — не ответ.
+  return kept.length ? kept : defaults();
+}
+function renderTable(page){
+  const idf = page.id_field, cols = shownCols(page);
+  const head = `<tr><th></th><th>#</th>${cols.map(c=>{
+      const meta = colMeta(c, page);
+      const tip = meta.title ? ` title="${esc(meta.title)}"` : '';
+      // Виртуальный источник сортировать нельзя: ORDER BY по нему сервер
+      // не выполнит. Заголовок без ссылки — честнее, чем клик в пустоту.
+      if (meta.virtual) return `<th${tip}>${esc(meta.label || c)}</th>`;
+      return `<th><a data-s="${esc(c)}">${esc(c)}</a>${
+        page.sort===c?'<span class="muted">'+(page.order==='desc'?' ↓':' ↑')+'</span>':''}</th>`;
+    }).join('')}</tr>`;
+  const body = page.rows.map((r,i)=>{
+    const rid = String(r[idf]);
+    const cells = cols.map(c=>{
+      const meta = colMeta(c, page);
+      const ed = !meta.virtual && (r._edited||[]).includes(c);
+      const src = (r._edit_source||{})[c];
+      let title = ed ? ` title="было: ${esc((r._original||{})[c])} · источник: ${src}"` : '';
+      if (meta.virtual) {
+        const full = c === '_источник' ? (r._источник_url || r._источник || '') : r[c];
+        if (full) title = ` title="${esc(full)}"`;
+      }
+      const shown = meta.virtual && !r[c]
+        ? '<span class="muted">—</span>' : esc(r[c]);
+      return `<td class="n${meta.virtual?' src-cell':''}${ed?' edited':''}"${title}>${shown}</td>`;
+    }).join('');
+    return `<tr data-id="${esc(rid)}"><td><input type="checkbox" data-ck ${S.ids.has(rid)?'checked':''}></td>
+      <td class="muted">${page.offset+i+1}</td>${cells}</tr>`;
+  }).join('');
+  $('#tbl').innerHTML = head + (body || `<tr><td colspan="${cols.length+2}" class="muted">нет строк</td></tr>`);
+  $$('#tbl th a').forEach(a => a.onclick = () => {
+    const c = a.dataset.s;
+    if (S.sort===c) S.order = S.order==='asc'?'desc':'asc'; else { S.sort=c; S.order='asc'; }
+    loadRows();
+  });
+  $$('#tbl tbody tr').forEach(tr => {
+    const rid = tr.dataset.id;
+    const ck = tr.querySelector('[data-ck]');
+    if (ck) ck.onclick = e => { e.stopPropagation();
+      ck.checked ? S.ids.add(rid) : S.ids.delete(rid); selInfo(); };
+    tr.onclick = e => { if (e.target.tagName==='INPUT') return; openCard(rid); };
+    tr.ondblclick = () => { setView('card'); openCard(rid); };
+  });
+  $('#selAll').checked = false;
+  $('#range').textContent = `${page.total ? page.offset+1 : 0}–${Math.min(page.offset+page.rows.length, page.total)} из ${page.total.toLocaleString('ru')}`;
+  selInfo();
+  updateExportHint();
+}
+function selInfo(){
+  $('#selInfo').textContent = S.ids.size ? `выбрано: ${S.ids.size}` : 'ничего не выбрано';
+}
+function selectionIds(){ return [...S.ids]; }
+
+/* ── карточка ──────────────────────────────────────────────── */
+function metric(label, value){ return `<div class="metric"><b>${esc(value||'—')}</b><span>${esc(label)}</span></div>`; }
+// Описание в базе лежит HTML-ом. В карточке показываем читаемый текст — ровно
+// как это делает приложение RedCat, — а исходную разметку можно открыть кнопкой.
+// Правку это не меняет: в базу уходит то, что видно в поле «Править поля».
+function plainText(htmlRaw){
+  const el = document.createElement('div');
+  el.innerHTML = String(htmlRaw||'');          // не выполняем: скрипты внутри не копируем
+  return [...el.childNodes].map(walk).join('')
+    .replace(/[ \t\u00a0]+/g,' ').replace(/ *\n+ * */g,'\n\n').trim();
+}
+function walk(node){
+  if (node.nodeType === 3) return node.textContent;      // текст как есть
+  if (node.nodeType !== 1) return '';
+  const tag = node.tagName;
+  if (tag==='STYLE' || tag==='SCRIPT' || tag==='NOSCRIPT') return '';
+  if (tag==='BR') return '\n';
+  const inner = [...node.childNodes].map(walk).join('');
+  return /^(P|DIV|H[1-6]|LI|TR|SECTION|ARTICLE|UL|OL)$/.test(tag) ? '\n\n'+inner+'\n\n' : inner;
+}
+function describe(value){
+  const raw = String(value||'');
+  if (!raw) return '';
+  if (!/<[a-z][^>]*>/i.test(raw))                 // HTML-разметки нет — показываем как есть
+    return `<h3>Описание</h3><pre>${esc(raw.slice(0,1600))}</pre>`;
+  return `<h3>Описание <a data-raw style="cursor:pointer;font-size:12px;font-weight:400">[разметка]</a></h3>
+      <pre data-clean>${esc(plainText(raw).slice(0,1600))}</pre>
+      <pre data-html hidden>${esc(raw.slice(0,4000))}</pre>`;
+}
+function transport(railways){
+  const parts = String(railways||'').split(';').map(s=>s.trim()).filter(Boolean).slice(0,6);
+  if (!parts.length) return '';
+  return `<h3>Транспортная доступность</h3>` + parts.map(p=>{
+    const m = p.match(/^(.*?)\s*\((\d+)\)\s*$/);
+    return `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:5px 0">
+      <span>${esc(m?m[1]:p)}</span><b>${m?esc(m[2])+' мин':''}</b></div>`;
+  }).join('');
+}
+/* Строки «тип — от N ₽ — сколько шт»: считает сервер по таблице apartments,
+   поверх слоя правок. Ничего не дорисовываем: если цены нет (в сборке ноль),
+   строка честно говорит «по запросу». */
+function priceRowList(rows){
+  if (!rows || !rows.length) return '<p class="muted">лотов в собранной базе нет</p>';
+  return `<div class="scroll" style="max-height:280px"><table>
+    <tr><th>тип</th><th>от, ₽</th><th>шт</th><th>как в базе</th></tr>${
+      rows.map(r=>`<tr><td>${esc(r.label)}</td>
+        <td class="n">${r.min_price_formatted ? esc(r.min_price_formatted) : '<span class="muted">по запросу</span>'}</td>
+        <td>${(r.count||0).toLocaleString('ru')}</td>
+        <td class="n">${esc(r.type)}</td></tr>`).join('')}</table></div>`;
+}
+function entranceList(d){
+  const list = d.entrances || [];
+  if (!list.length) return '<p class="muted">подъездов в собранной базе нет</p>';
+  const head = `<p class="muted">подъездов: ${d.entrances_total.toLocaleString('ru')}` +
+    (list.length < d.entrances_total ? ` (показаны первые ${list.length})` : '') +
+    ` · лотов: ${d.lots_total.toLocaleString('ru')}</p>`;
+  return head + list.map(e=>`<details class="ent">
+      <summary><b>${esc(e.name)}</b><span class="muted">· ${e.total.toLocaleString('ru')} шт</span>
+        ${e.min_price_formatted?`<span class="tag">от ${esc(e.min_price_formatted)} ₽</span>`:''}
+        ${e.truncated?`<span class="muted">показаны первые ${e.apartments.length}</span>`:''}</summary>
+      <div class="bd scroll" style="max-height:320px"><table>
+        <tr><th>№</th><th>тип</th><th>этаж</th><th>площадь</th><th>цена, ₽</th><th>сдача</th></tr>${
+          e.apartments.map(a=>{
+            const ed = Object.keys(a._edit_source||{});
+            return `<tr><td>${esc(a.number)}</td><td class="n">${esc(a.type)}</td>
+              <td>${esc(a.floor)}</td><td>${esc(a.total_area)}</td>
+              <td class="${ed.length?'edited':''}">${esc(a.price_formatted)}</td>
+              <td>${esc(a.delivery_date)}</td></tr>`;
+          }).join('')}
+      </table></div></details>`).join('');
+}
+/* Источник данных ЖК: список из `crm_parsing_overview_links`. Показываем
+   модуль сбора, тип, полный адрес и состояние. Пустой список — не сбой экрана,
+   а факт отчёта; `source_layer === false` отличает «у ЖК ссылки нет» от
+   «в этой базе отчёта нет вовсе». */
+function srcHref(url){
+  const s = String(url||'').trim();
+  return /^https?:\/\//i.test(s) ? s : '';      // javascript:/data: не ссылка
+}
+function srcShort(url, n){
+  const s = String(url||'');
+  return s.length > n ? s.slice(0, n-1) + '…' : s;
+}
+function sourceBlock(sources, layerAvailable){
+  // Три разных «пусто», и путать их нельзя: false — отчёта в базе нет;
+  // undefined — сервер ещё старый и поля не отдаёт (нужен перезапуск Python,
+  // статика при этом уже новая); true + пусто — у ЖК действительно нет строки.
+  const note = layerAvailable === false
+    ? 'Слой источников недоступен: в собранной базе нет непустой таблицы '
+      + '<code>crm_parsing_overview_links</code>. Ничего не выдумываем.'
+    : layerAvailable === undefined
+      ? 'Сервер ещё не отдаёт слой источников: Python-часть обновится после '
+        + 'перезапуска студии (<code>studio.bat</code>). Страница уже новая, '
+        + 'и это <b>не</b> значит, что у ЖК нет источника.'
+      : 'В отчёте парсинга ссылки для этого ЖК нет: комплекс есть в собранной '
+        + 'базе, но строки с его id в <code>crm_parsing_overview_links</code> '
+        + 'не нашлось. Пустое поле честнее выдуманного адреса.';
+  if (!sources || !sources.length) {
+    return `<div class="srcbox"><h3>Источник данных</h3><p class="muted">${note}</p></div>`;
+  }
+  return `<div class="srcbox"><h3>Источник данных · ${sources.length}</h3>` +
+    sources.map(s=>{
+      const u = srcHref(s.url);
+      const state = s.state && s.state !== 'ok'
+        ? `<span class="tag ed" title="состояние сбора">${esc(s.state)}</span>` : '';
+      const probs = s.problems
+        ? `<span class="tag" title="комплексов с проблемами в этом источнике">проблем: ${Number(s.problems)||0}</span>` : '';
+      const when = s.lastRunAt
+        ? `<span class="meta">обновлён ${esc(String(s.lastRunAt).slice(0,10))}</span>` : '';
+      const link = u
+        ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(srcShort(s.url, 170))}</a>`
+        : `<span class="muted">${esc(srcShort(s.url, 170) || 'адрес не указан')}</span>`;
+      return `<div class="src-item">
+        <div class="row" style="gap:6px">
+          <span class="tag st">${esc(s.kind || 'источник')}</span>
+          ${s.module ? `<code>${esc(s.module)}</code>` : ''}
+          ${state}${probs}${when}
+          ${s.host ? `<span class="meta">${esc(s.host)}</span>` : ''}
+        </div>
+        <div class="u">${link}</div>
+      </div>`;
+    }).join('') + '</div>';
+}
+
+// Догружаем то, чего нет в самой записи: цены по типам и подъезды с квартирами.
+async function loadComplexExtras(rid){
+  const price = $('#priceRows'), ent = $('#entrances');
+  if (price) {
+    try {
+      const d = await api('/api/catalog?' + new URLSearchParams(
+        {db:S.db, ids:JSON.stringify([rid]), limit:'1'}));
+      price.innerHTML = '<h3>Цены по типам лотов</h3>' + priceRowList(d.cards[0] ? d.cards[0].rows : []);
+    } catch(e){ price.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  }
+  if (ent) {
+    try {
+      const d = await api('/api/entrances?' + new URLSearchParams(
+        {db:S.db, id:String(rid), per_entrance:'25'}));
+      ent.innerHTML = '<h3>Подъезды и квартиры</h3>' + entranceList(d);
+    } catch(e){ ent.innerHTML = `<h3>Подъезды и квартиры</h3><p class="err">${esc(e.message)}</p>`; }
+  }
+}
+async function openCard(rid){  if (!S.table || rid===undefined || rid===null) return;
+  const d = await api(`/api/record?${qs({id:encodeURIComponent(rid)})}`);
+  const r = d.row, idf = d.id_field;
+  const img = r['image.links.large'] || r['image.links.original'] || r['image.links.preview'];
+  const nameField = d.cols.map(c=>c.name).includes('name') ? 'name' : idf;
+  const percent = [r.percent_min, r.percent_max].filter(v=>v!==null&&v!==undefined&&v!=='').join('–');
+  // Ссылка на родителя (например «ЖК» у квартиры) ведёт в карточку этой же записи.
+  const p = d.parent, pid = p ? p.row[p.id_field] : null;
+  const pTitle = p ? String(p.row[p.name_field] ?? p.row[p.id_field]) : '';
+  const parentChip = p ? `<span class="tag st" data-parent title="открыть карточку: ${esc(p.table)}">↑ ${esc(p.title)}: ${esc(pTitle)}</span>` : '';
+  const head = `<div class="row" style="align-items:flex-start">
+      <div style="flex:1">
+        <h2 style="font-size:22px">${esc(r[nameField])}</h2>
+        <div class="muted">${esc(r.developer||r.developer_name||'')}</div>
+        <div class="muted">${esc(r.address||'')}</div>
+        <div class="row" style="margin-top:6px">
+          ${parentChip}
+          ${(r._edited||[]).map(f=>`<span class="tag ed">${esc(f)}: изменено (${esc((r._edit_source||{})[f]||'')})</span>`).join('')}
+        </div>
+      </div>
+      <button id="cardEdit">Править поля</button></div>`;
+  // Обложка как в каталоге: процент вознаграждения — плашкой в углу фото.
+  const isComplex = S.table === 'housing_complexes';
+  const pic = img ? `<div style="position:relative"><img src="${esc(img)}" alt="" onerror="this.style.display='none'">${
+      percent ? `<span class="pct">${esc(percent)}%</span>` : ''}</div>`
+                : `<div style="height:290px;border-radius:12px;background:#eceef2;display:flex;align-items:center;justify-content:center;color:#98a1b3">нет обложки</div>`;
+  const metrics = `<div class="grid" style="margin-top:12px">
+      ${metric('Сдача', r.deadline || r.delivery_date_formatted)}
+      ${metric('Класс', r['class.name'])}
+      ${metric('Вознаграждение', percent ? percent+'%' : '')}
+      ${metric('Лотов в продаже', r.total_apartments)}
+      ${metric('Мин. цена', r.min_price_apartments_formatted)}
+      ${metric('Статус сайта', r.site_state)}</div>`;
+  const kids = (d.children||[]).map(c=>`<div><h3>${esc(c.title)} · ${c.total.toLocaleString('ru')}</h3>
+      <div class="scroll"><table><tr>${(c.cols.slice(0,5).map(x=>`<th>${esc(x.name)}</th>`).join(''))}</tr>${
+        c.rows.slice(0,6).map(row=>`<tr>${c.cols.slice(0,5).map(x=>`<td class="n">${esc(row[x.name])}</td>`).join('')}</tr>`).join('')
+      }</table></div></div>`).join('');
+  $('#cardBox').innerHTML = `<div class="hero"><div>${pic}</div>
+      <div>${head}${metrics}</div></div>
+      ${isComplex ? sourceBlock(d.sources, d.source_layer) : ''}
+      ${isComplex ? '<div id="priceRows"><h3>Цены по типам лотов</h3><p class="muted">считаю по собранным лотам…</p></div>' : ''}
+      ${transport(r.railways)}
+      ${isComplex ? '<div id="entrances"><h3>Подъезды и квартиры</h3><p class="muted">считаю по собранным лотам…</p></div>' : ''}
+      ${kids?`<div class="hero kids">${kids}</div>`:''}
+      ${describe(r.description)}`;
+  if (isComplex) loadComplexExtras(rid);
+  $('#cardEdit').onclick = () => editCell(r, idf, d.cols);
+  const sw = $('#cardBox [data-raw]');
+  if (sw) sw.onclick = () => {
+    const clean = $('#cardBox [data-clean]'), htmlRaw = $('#cardBox [data-html]');
+    clean.hidden = !clean.hidden; htmlRaw.hidden = !htmlRaw.hidden;
+    sw.textContent = clean.hidden ? '[текст]' : '[разметка]';
+  };
+  const chip = $('#cardBox [data-parent]');
+  if (chip) chip.onclick = () => gotoRecord(p.db, p.table, String(pid));
+  setView('card');
+  $$('#navTables button').forEach(b=>b.classList.toggle('on', b.dataset.table===S.table));
+}
+
+// Перейти в карточку записи из другой таблицы (родитель, связанный ЖК и т. п.).
+async function gotoRecord(db, table, rid){
+  try {
+    await pickTable(db, table);
+    await openCard(rid);
+  } catch(e){ fail(e); }
+}
+
+async function editCell(row, idf, cols){
+  const rid = String(row[idf]);
+  // Источник — факт отчёта, а не ячейка сборки: сервер такую правку отвергнет.
+  const names = cols.filter(c=>!c.virtual).map(c=>c.name);
+  modal(`<h2>Правка одной ячейки</h2>
+    <div class="row"><label>поле <select id="ef">${names.map(n=>`<option>${esc(n)}</option>`).join('')}</select></label></div>
+    <div style="margin-top:8px"><label>значение<br><textarea id="ev"></textarea></label></div>
+    <p class="muted" id="eold"></p>`,
+    `<button id="eSave" class="pri">Сохранить в стенд</button>
+     <button data-close>Закрыть</button>`, () => {
+      const f = $('#ef').value;
+      $('#ev').value = row[f]===null||row[f]===undefined?'':String(row[f]);
+      $('#eold').textContent = (row._edited||[]).includes(f)
+        ? `сейчас изменено: было «${(row._original||{})[f]}»` : 'значение из собранной базы';
+      $('#ef').onchange = () => { $('#ev').value = row[f=$('#ef').value]===null?'':String(row[f]??''); };
+      $('#eSave').onclick = async () => {
+        try {
+          const res = await post('/api/edit_cell', {db:S.db, table:S.table,
+            record_id:rid, field:$('#ef').value, value:$('#ev').value});
+          closeModal(); toast(`пакет #${res.batch}: изменено ${res.n}`);
+          await refresh(); openCard(rid);
+        } catch(e){ fail(e); }
+      };
+    });
+}
+
+/* ── фильтры и столбцы ─────────────────────────────────────── */
+const OPS = [['contains','содержит'],['eq','равно'],['ne','не равно'],
+             ['empty','пусто'],['not_empty','не пусто'],['gt','больше'],['lt','меньше']];
+function renderFilters(){
+  const names = S.meta ? S.meta.cols.filter(c=>!c.virtual).map(c=>c.name) : [];
+  $('#filterRows').innerHTML = S.filters.map((f,i)=>`<div class="row" data-f="${i}">
+    <select data-k="field">${names.map(n=>`<option ${n===f.field?'selected':''}>${esc(n)}</option>`).join('')}</select>
+    <select data-k="op">${OPS.map(([v,l])=>`<option value="${v}" ${v===f.op?'selected':''}>${l}</option>`).join('')}</select>
+    <input type="text" data-k="value" value="${esc(f.value||'')}" placeholder="значение">
+    <button data-del>✕</button></div>`).join('');
+  $$('#filterRows [data-f]').forEach(row => {
+    const i = +row.dataset.f;
+    row.querySelectorAll('[data-k]').forEach(el => el.onchange = () => {
+      S.filters[i][el.dataset.k] = el.value; });
+    row.querySelector('[data-del]').onclick = () => { S.filters.splice(i,1); renderFilters(); };
+  });
+}
+$('#btnFilter').onclick = () => { $('#filterBox').hidden = !$('#filterBox').hidden; };
+$('#btnAddFilter').onclick = () => { if (S.meta) { S.filters.push({field:S.meta.cols[0].name, op:'contains', value:''}); renderFilters(); } };
+$('#btnApplyFilter').onclick = async () => { S.offset=0; await refresh(); };
+$('#btnClearFilter').onclick = async () => { S.filters=[]; S.q=''; $('#q').value=''; S.offset=0; renderFilters(); await refresh(); };
+$('#q').oninput = (() => { let t; return () => { clearTimeout(t); t = setTimeout(async () => {
+  S.q = $('#q').value.trim(); S.offset = 0; await refresh(); }, 400); }; })();
+$('#btnCols').onclick = () => {
+  if (!S.meta) return;
+  const cols = S.meta.cols;
+  const chosen = new Set(shownCols(S.meta));
+  modal(`<h2>Столбцы таблицы ${esc(S.table)}</h2><div class="grid" style="max-height:52vh;overflow:auto">
+    ${cols.map(c=>`<label class="row"><input type="checkbox" data-c="${esc(c.name)}" ${chosen.has(c.name)?'checked':''}> ${esc(colLabel(c.name))}${
+      c.virtual ? ' <span class="muted">· из отчёта, только чтение</span>' : ''}</label>`).join('')}</div>`,
+    `<button id="cSave" class="pri">Показать</button><button data-close>Отмена</button>`,
+    () => { $('#cSave').onclick = () => {
+      S.cols = $$('[data-c]').filter(c=>c.checked).map(c=>c.dataset.c);
+      closeModal(); renderTable(S.meta); }; });
+};
+
+/* ── поля выгрузки ─────────────────────────────────────────────
+   Отдельный выбор именно для файла: «Столбцы» меняет экран, а тут — состав
+   CSV. Порядок галок в модалке = порядок колонок в файле, сервер его сохраняет. */
+function saveExportFields(list){
+  const all = allCols();
+  if (!all.length || !list.length) return false;
+  // «Отмечено всё» = выбора нет: `fields` не шлём, полный состав решает сервер.
+  if (list.length === all.length) { S.exportCols = null; S.exportColsFor = ''; }
+  else { S.exportCols = list; S.exportColsFor = S.table; }
+  updateExportHint();
+  return true;
+}
+$('#btnFields').onclick = () => {
+  if (!S.meta) return toast('сначала выберите таблицу', true);
+  const all = allCols();
+  const cur = exportFields() || all;
+  const onScreen = S.view === 'catalog' ? null : shownCols(S.meta);
+  modal(`<h2>Поля выгрузки из ${esc(S.table)}</h2>
+    <p class="muted">Отмеченные колонки уйдут в файл в этом порядке; сервер
+    допишет к ним служебные <code>_изменено</code> и <code>_было</code>.
+    Отмечены все ${all.length} — значит выгружаем полный срез таблицы, как раньше.
+    Поля источника считаются из отчёта парсинга и в файле идут вместе с
+    остальными колонками.</p>
+    <div class="row">
+      <button id="fAll">Все поля</button><button id="fNone">Снять все</button>
+      ${onScreen && onScreen.length !== all.length
+        ? `<button id="fScreen">Как на экране: ${onScreen.length}</button>` : ''}
+    </div>
+    <div class="grid" style="max-height:46vh;overflow:auto;margin-top:8px">
+      ${S.meta.cols.map(c => `<label class="row"><input type="checkbox" data-cf="${esc(c.name)}" ${
+          cur.includes(c.name) ? 'checked' : ''}> ${esc(colLabel(c.name))}${
+          c.virtual ? ' <span class="muted">(' + esc(c.name) + ')</span>' : ''}</label>`).join('')}</div>`,
+    `<button id="fSave" class="pri">Сохранить выбор</button>
+     <button id="fGo">Выгрузить эти поля</button><button data-close>Отмена</button>`,
+    () => {
+      const boxes = () => $$('[data-cf]');
+      const picked = () => boxes().filter(c => c.checked).map(c => c.dataset.cf);
+      const check = on => boxes().forEach(c => c.checked = on);
+      $('#fAll').onclick = () => check(true);
+      $('#fNone').onclick = () => check(false);
+      const scr = $('#fScreen');
+      if (scr) scr.onclick = () => boxes().forEach(c => c.checked = onScreen.includes(c.dataset.cf));
+      $('#fSave').onclick = () => {
+        if (!saveExportFields(picked())) return toast('отметьте хотя бы одно поле', true);
+        closeModal();
+      };
+      $('#fGo').onclick = () => {
+        if (!saveExportFields(picked())) return toast('отметьте хотя бы одно поле', true);
+        closeModal(); doExport();
+      };
+    });
+};
+
+/* ── массовые правки ───────────────────────────────────────── */
+function currentRule(){ return S.rules.find(r=>r.key===$('#mRule').value) || S.rules[0]; }
+function renderParams(){
+  const rule = currentRule();
+  $('#mHint').textContent = rule.hint || '';
+  $('#mParams').innerHTML = (rule.params||[]).map(p => {
+    if (p.type==='bool') return `<label><input type="checkbox" data-p="${p.name}" ${p.default?'checked':''}> ${esc(p.label)}</label>`;
+    if (p.type==='select') return `<label>${esc(p.label)} <select data-p="${p.name}">${p.choices.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>`;
+    if (p.type==='map') return `<label>${esc(p.label)} <input type="file" id="mapFile" accept=".csv,.txt">
+        <span class="muted" id="mapInfo">справочник не загружен</span></label>`;
+    return `<label>${esc(p.label)} <input type="text" data-p="${p.name}" value="${esc(p.default||'')}"></label>`;
+  }).join('');
+  const mf = $('#mapFile');
+  if (mf) mf.onchange = async () => {
+    const text = await readFileText(mf.files[0]);
+    const res = await post('/api/map', {text});
+    S.mapTable = res.mapping;
+    $('#mapInfo').textContent = `пар: ${res.pairs}` + (res.skipped?`, пропущено ${res.skipped}`:'');
+  };
+}
+$('#mRule').onchange = renderParams;
+function ruleParams(){
+  const rule = currentRule(), out = {};
+  (rule.params||[]).forEach(p => {
+    // Справочник берётся из загруженного файла; ignore_case — обычный чекбокс,
+    // он идёт следующим параметром в списке правила и читается ниже.
+    if (p.type==='map') { out.table = S.mapTable || {}; return; }
+    const el = $(`[data-p="${p.name}"]`);
+    if (!el) return;
+    out[p.name] = p.type==='bool' ? el.checked : el.value;
+  });
+  return out;
+}
+function scopeArgs(){
+  if ($('#scope').value==='selection') return {ids: selectionIds()};
+  return {q:S.q||null, filters:S.filters, sort:S.sort||null, order:S.order};
+}
+$('#btnPreview').onclick = async () => {
+  try {
+    const args = {db:S.db, table:S.table, field:$('#mField').value,
+                  rule:$('#mRule').value, params:ruleParams(), ...scopeArgs()};
+    if (args.ids && !args.ids.length) throw new Error('ничего не выбрано');
+    const p = await post('/api/preview', args);
+    S.preview = {args, res:p};
+    $('#btnApply').disabled = !p.changed;
+    const rows = p.changes.slice(0,80).map(c=>`<tr><td class="n">${esc(c.name||c.record_id)}</td>
+        <td class="n muted">${esc(c.old)}</td><td class="n">${esc(c.new)}</td></tr>`).join('');
+    modal(`<h2>Предпросмотр: изменится ${p.changed} строк</h2>
+      <p class="muted">просканировано ${p.scanned}, без изменений ${p.unchanged}
+        ${p.too_big?`· <b class="err">слишком большая пачка, потолок ${p.limit}</b>`:''}</p>
+      <div class="scroll" style="max-height:52vh"><table>
+        <tr><th>запись</th><th>было</th><th>станет</th></tr>${rows}</table></div>
+      ${p.changes.length>80?`<p class="muted">показаны первые 80 из ${p.changed}</p>`:''}`,
+      `<button id="pApply" class="pri" ${p.too_big||!p.changed?'disabled':''}>Применить к ${p.changed}</button>
+       <button data-close>Отмена</button>`,
+      () => { $('#pApply').onclick = doApply; });
+  } catch(e){ fail(e); }
+};
+async function doApply(){
+  try {
+    const note = $('#mNote').value.trim();
+    const res = await post('/api/apply', {...S.preview.args, note});
+    closeModal();
+    toast(res.batch ? `пакет #${res.batch}: изменено ${res.n} строк` : 'нечего менять');
+    S.ids.clear(); await refresh(); await loadBatches();
+  } catch(e){ fail(e); }
+}
+
+/* ── журнал ───────────────────────────────────────────────── */
+async function loadBatches(){
+  if (!S.table) return;
+  const d = await api(`/api/batches?limit=80`);
+  S.batches = d.batches;
+  $('#bcount').textContent = d.batches.filter(b=>!b.reverted).length || '';
+  $('#batches').innerHTML = `<tr><th>#</th><th>когда</th><th>что</th><th>поле</th><th>строк</th>
+      <th>комментарий</th><th>состояние</th><th></th></tr>` + (d.batches.map(b=>`
+    <tr><td>${b.id}</td><td class="muted">${esc(b.ts.replace('T',' '))}</td>
+      <td class="n">${esc(b.source)} · ${esc(b.rule)}</td><td>${esc(b.field)}</td>
+      <td>${b.n}</td><td class="n muted">${esc(b.note)}</td>
+      <td>${b.reverted?'<span class="tag">откатён</span>':b.pushed_ts?'<span class="tag st">в студии</span>':'<span class="tag ed">только в стенде</span>'}</td>
+      <td class="row">
+        <button data-show="${b.id}">изменения</button>
+        ${b.reverted||b.pushed_ts?'':`<button data-revert="${b.id}">откатить</button>
+        <button data-push="${b.id}">в студию</button>`}</td></tr>`).join('')
+    || `<tr><td colspan="8" class="muted">пакетов пока нет</td></tr>`);
+  $$('#batches [data-show]').forEach(b=>b.onclick=()=>showBatch(+b.dataset.show));
+  $$('#batches [data-revert]').forEach(b=>b.onclick=async()=>{
+    try { const r = await post('/api/revert',{batch:+b.dataset.revert});
+      toast(`пакет #${r.batch} откатён (${r.reverted} правок)`); await refresh(); await loadBatches(); }
+    catch(e){ fail(e); }});
+  $$('#batches [data-push]').forEach(b=>b.onclick=async()=>{
+    const ok = confirm('Правки уедут в общий слой студии и станут видны в основном приложении. Продолжить?');
+    if (!ok) return;
+    try { const r = await post('/api/push',{batch:+b.dataset.push, confirm:true});
+      toast(r.pushed ? `пакет #${r.batch}: ${r.pushed} правок в студии` : (r.reason||'ничего не перенесено'));
+      await loadBatches(); await refresh(); }
+    catch(e){ fail(e); }});
+}
+async function showBatch(id){
+  const d = await api(`/api/batch?id=${id}`);
+  modal(`<h2>Пакет #${id}: ${esc(d.batch.source)} · ${esc(d.batch.rule)} → ${esc(d.batch.field)}</h2>
+    <p class="muted">${esc(d.batch.ts)} · строк: ${d.batch.n} · ${esc(d.batch.note||'без комментария')}</p>
+    <div class="scroll" style="max-height:56vh"><table><tr><th>запись</th><th>было</th><th>стало</th><th>активна</th></tr>${
+      d.changes.map(c=>`<tr><td class="n">${esc(c.record_id)}</td><td class="n muted">${esc(c.old_value)}</td>
+        <td class="n">${esc(c.new_value)}</td><td>${c.active?'да':'нет'}</td></tr>`).join('')}</table></div>`,
+    `<button data-close>Закрыть</button>`);
+}
+
+/* ── импорт ────────────────────────────────────────────────── */
+function readFileText(file){
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => rej(new Error('не удалось прочитать файл'));
+    if (/\.xlsx?$/i.test(file.name)) fr.readAsDataURL(file); else fr.readAsText(file, 'utf-8');
+  });
+}
+$('#btnImport').onclick = async () => {
+  const inp = $('#file');
+  if (!inp.files[0]) return fail(new Error('выберите файл'));
+  try {
+    const f = inp.files[0], text = await readFileText(f);
+    const body = /\.xlsx?$/i.test(f.name)
+      ? {filename:f.name, name:$('#impName').value.trim(), data_base64: text.split(',')[1]}
+      : {filename:f.name, name:$('#impName').value.trim(), text};
+    const r = await post('/api/import', body);
+    $('#impReport').innerHTML = `<span class="ok">загружено ${r.rows.toLocaleString('ru')} строк, колонок ${r.cols.length}</span>
+      ${r.bad?` · <span class="err">битых строк: ${r.bad}</span>`:''} · набор #${r.id}`;
+    inp.value=''; $('#impName').value='';
+    await loadImports();
+  } catch(e){ fail(e); }
+};
+async function loadImports(){
+  const d = await api('/api/imports');
+  $('#icount').textContent = d.imports.length || '';
+  $('#imports').innerHTML = `<tr><th>#</th><th>название</th><th>файл</th><th>строк</th><th>когда</th><th></th></tr>` +
+    (d.imports.map(i=>`<tr><td>${i.id}</td><td>${esc(i.name)}</td><td class="n muted">${esc(i.filename)}</td>
+      <td>${i.n_rows.toLocaleString('ru')}</td><td class="muted">${esc(i.ts)}</td>
+      <td class="row"><button data-view="${i.id}">строки</button>
+      <button data-del="${i.id}">удалить</button></td></tr>`).join('')
+     || `<tr><td colspan="6" class="muted">пока ничего не загружено</td></tr>`);
+  $$('#imports [data-view]').forEach(b=>b.onclick=()=>showImport(+b.dataset.view));
+  $$('#imports [data-del]').forEach(b=>b.onclick=async()=>{
+    if (!confirm('Удалить загруженный набор из стенда?')) return;
+    await post('/api/import/delete',{id:+b.dataset.del}); await loadImports(); });
+}
+async function showImport(id){
+  const d = await api(`/api/import?id=${id}&limit=50`);
+  const cols = JSON.parse(d.import.cols||'[]');
+  $('#impRows').hidden = false;
+  $('#impRows').innerHTML = `<h2>Набор #${id}: ${esc(d.import.name)}</h2>
+    <div class="scroll"><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${
+      d.rows.map(r=>`<tr>${cols.map(c=>`<td class="n">${esc(r[c])}</td>`).join('')}</tr>`).join('')}</table></div>
+    <p class="muted">показано ${d.rows.length} из ${d.total}</p>`;
+}
+
+/* ── модалка ───────────────────────────────────────────────── */
+function modal(body, foot, after){
+  $('#modalBody').innerHTML = body;
+  $('#modalFoot').innerHTML = foot || '<button data-close>Закрыть</button>';
+  $('#modal').classList.add('on');
+  $$('#modal [data-close]').forEach(b=>b.onclick=closeModal);
+  if (after) after();
+}
+function closeModal(){ $('#modal').classList.remove('on'); }
+$('#modal').onclick = e => { if (e.target.id==='modal') closeModal(); };
+document.addEventListener('keydown', e => { if (e.key==='Escape') closeModal(); });
+
+/* ── прочее ────────────────────────────────────────────────── */
+async function refresh(){ if (S.view==='catalog') return loadCatalog(true); await loadRows(); }
+$('#btnReload').onclick = async () => { await boot(); toast('обновлено'); };
+$('#prev').onclick = () => { S.offset = Math.max(0, S.offset - S.limit); refresh(); };
+$('#next').onclick = () => { if (S.offset + S.limit < S.meta.total) { S.offset += S.limit; refresh(); } };
+$('#limit').onchange = () => { S.limit = +$('#limit').value; S.offset = 0; refresh(); };
+function doExport(){
+  if (!S.table) return;
+  const sc = exportScope();
+  if (!sc.total) toast('под выбранные фильтры не попал ни один ЖК — ' +
+                      'в файле будет только шапка', true);
+  else toast(`выгружаю ${sc.table}: ${sc.total.toLocaleString('ru')} строк` +
+             (sc.filters.length ? ` (${sc.filters.join(', ')})` : ''));
+  location.href = sc.href;
+}
+$('#btnExport').onclick = doExport;
+$('#selAll').onclick = e => {
+  const on = e.target.checked;
+  S.rows.forEach(r => { const id = String(r[S.meta.id_field]); on ? S.ids.add(id) : S.ids.delete(id); });
+  renderTable(S.meta);
+};
+boot().catch(fail);
+</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ SCRIPT_MODULES = {
     "bot_users.py": "redcat.bot.bot_users",
     "browser_fetch.py": "redcat.collection.browser_fetch",
     "check_runtime.py": "redcat.tools.check_runtime",
-    "collect_pool.py": "redcat.collection.collect_pool",
+    "crm_login.py": "redcat.tools.crm_login",
     "completeness.py": "redcat.quality.completeness",
     "completeness_dashboard.py": "redcat.reporting.completeness_dashboard",
     "crosschecks.py": "redcat.quality.crosschecks",
@@ -29,6 +29,7 @@ SCRIPT_MODULES = {
     "fill_aliases.py": "redcat.tools.fill_aliases",
     "hc_aliases.py": "redcat.sources.hc_aliases",
     "hc_crosscheck.py": "redcat.quality.hc_crosscheck",
+    "history_backfill.py": "redcat.tools.history_backfill",
     "history_dashboard.py": "redcat.reporting.history_dashboard",
     "jc_compare.py": "redcat.reporting.jc_compare",
     "launcher.py": "redcat.tools.launcher",
@@ -52,7 +53,8 @@ SCRIPT_MODULES = {
     "studio_store.py": "redcat.data.studio_store",
     "tg_bot.py": "redcat.bot.tg_bot",
     "thresholds.py": "redcat.data.thresholds",
-    "webapp.py": "redcat.web.webapp"
+    "webapp.py": "redcat.web.webapp",
+    "scrape_imap.py": "redcat.collection.scrape_imap",
 }
 
 

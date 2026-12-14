@@ -1,0 +1,243 @@
+[
+  {
+    "key": "crm_complexes",
+    "title": "ЖК в работе CRM",
+    "url": "https://crm.redcat.ai/api/housing-complexes",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": ["meta", "total"],
+    "next_link_path": [],
+    "pagination_strategy": "page_number",
+    "page_size": 100,
+    "page_size_param": "page[size]",
+    "page_number_param": "page",
+    "id_field": "id",
+    "name_field": "name",
+    "group_fields": [
+      "regionName", "supplierName", "developerBrand", "siteState",
+      "siteStateTitle", "managerName", "city", "legalEntity", "active",
+      "salesStart", "regionUnset"
+    ],
+    "numeric_fields": [],
+    "track_fields": [
+      "name", "siteState", "siteStateTitle", "supplierName", "managerName",
+      "regionName", "active", "salesStart"
+    ],
+    "required_fields": ["id", "name"]
+  },
+  {
+    "key": "crm_suppliers",
+    "title": "Поставщики CRM",
+    "url": "https://crm.redcat.ai/api/suppliers",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": ["meta", "total"],
+    "next_link_path": [],
+    "pagination_strategy": "page_number",
+    "page_size": 100,
+    "page_size_param": "page[size]",
+    "page_number_param": "page",
+    "id_field": "id",
+    "name_field": "name",
+    "group_fields": [
+      "developerBrand", "status", "statusTitle", "managerName", "isRegional",
+      "onboarded", "active", "regionUnset"
+    ],
+    "numeric_fields": ["complexesCount"],
+    "track_fields": [
+      "name", "developerBrand", "statusTitle", "complexesCount", "managerName",
+      "onboarded", "active"
+    ],
+    "required_fields": ["id", "name"]
+  },
+  {
+    "key": "crm_tasks",
+    "title": "Задачи CRM (все, любые статусы)",
+    "url": "https://crm.redcat.ai/api/tasks?scope=all&status=all",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": ["meta", "total"],
+    "next_link_path": [],
+    "pagination_strategy": "page_number",
+    "page_size": 100,
+    "page_size_param": "page[size]",
+    "page_number_param": "page",
+    "id_field": "id",
+    "name_field": "title",
+    "group_fields": [
+      "kind", "kindTitle", "status", "priority", "priorityTitle",
+      "assigneeName", "authorName", "cardKind", "overdue", "auto", "mine"
+    ],
+    "numeric_fields": [],
+    "track_fields": [
+      "title", "status", "priority", "assigneeName", "dueAt", "overdue",
+      "kindTitle", "doneAt"
+    ],
+    "required_fields": ["id"]
+  },
+  {
+    "key": "crm_task_counters",
+    "title": "Счётчики задач CRM (SLA)",
+    "url": "https://crm.redcat.ai/api/tasks/counters",
+    "enabled": false,
+    "auth_realm": "crm",
+    "parse_strategy": "json_object",
+    "preprocess": "crm_counters_row",
+    "data_path": ["data"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "unique_key": ["id"],
+    "id_field": "id",
+    "name_field": "id",
+    "group_fields": [],
+    "numeric_fields": [
+      "mineOpen", "mineOverdue", "mineToday", "visibleOpen", "visibleOverdue",
+      "unassigned", "role", "mineNew", "attention"
+    ],
+    "track_fields": [
+      "mineOpen", "mineOverdue", "mineToday", "visibleOpen", "visibleOverdue",
+      "unassigned", "role", "mineNew", "attention"
+    ],
+    "required_fields": ["id"]
+  },
+  {
+    "key": "crm_parsing_requests",
+    "title": "Лента запросов на парсинг CRM",
+    "url": "https://crm.redcat.ai/api/parsing/requests?view=board&scope=all",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data", "rows"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "id",
+    "name_field": "complexName",
+    "group_fields": [
+      "status", "tag", "supplierName", "tenantName", "assigneeName",
+      "acceptorName"
+    ],
+    "numeric_fields": [],
+    "track_fields": [
+      "status", "complexName", "supplierName", "tag", "reason", "rejectReason",
+      "assigneeName"
+    ],
+    "required_fields": ["id"]
+  },
+  {
+    "key": "crm_task_types",
+    "title": "Словарь типов задач CRM",
+    "url": "https://crm.redcat.ai/api/dictionaries/task.type",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "code",
+    "name_field": "title",
+    "group_fields": [],
+    "numeric_fields": [],
+    "track_fields": ["title"],
+    "required_fields": ["code"]
+  },
+  {
+    "key": "crm_regions",
+    "title": "Регионы CRM",
+    "url": "https://crm.redcat.ai/api/regions",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "id",
+    "name_field": "title",
+    "group_fields": ["code", "active", "franchise"],
+    "numeric_fields": ["suppliersCount", "sortOrder"],
+    "track_fields": ["title", "suppliersCount", "active", "franchise"],
+    "required_fields": ["id", "title"]
+  },
+  {
+    "key": "crm_filter_fields",
+    "title": "Фильтры каталога CRM (_facets_ ЖК)",
+    "url": "https://crm.redcat.ai/api/filters/complexes",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data", "fields"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "key",
+    "name_field": "title",
+    "group_fields": ["group", "type", "lookup"],
+    "numeric_fields": [],
+    "track_fields": ["title", "group", "type", "operators"],
+    "required_fields": ["key"]
+  },
+  {
+    "key": "crm_parsing_overview",
+    "title": "Обзор ленты парсинга CRM: модули, комплексы, застройщики",
+    "url": "https://crm.redcat.ai/api/parsing/overview",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "parse_strategy": "json_object",
+    "preprocess": "crm_parsing_overview_rows",
+    "id_field": "id",
+    "name_field": "name",
+    "group_fields": [
+      "level", "overview_group", "state", "module", "developer", "stale",
+      "fix", "reason"
+    ],
+    "numeric_fields": ["objects", "prevObjects", "complexes", "problems",
+                       "staleDays"],
+    "track_fields": [
+      "state", "stale", "reason", "errors", "objects", "prevObjects",
+      "complexes", "problems", "lastRunAt", "lastSuccessAt", "failingSince",
+      "fix"
+    ],
+    "required_fields": ["id", "level", "key"]
+  },
+  {
+    "key": "crm_parsing_overview_links",
+    "title": "Источники парсинга CRM: ссылка на комплекс/застройщика",
+    "url": "https://crm.redcat.ai/api/parsing/overview",
+    "enabled": false,
+    "auth_realm": "crm",
+    "data_path": ["data"],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "parse_strategy": "json_object",
+    "preprocess": "crm_parsing_overview_link_rows",
+    "id_field": "id",
+    "name_field": "name",
+    "group_fields": ["level", "overview_group", "link_kind", "link_host",
+                     "module", "developer", "state"],
+    "numeric_fields": ["problems", "staleDays"],
+    "track_fields": ["link", "link_kind", "link_host", "state", "problems",
+                     "errors", "lastRunAt"],
+    "required_fields": ["id", "link", "level", "key"]
+  }
+]

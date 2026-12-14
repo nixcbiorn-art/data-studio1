@@ -3,6 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+# Регистрируют fetch-стратегии "http" (sync+async) и "imap". Раньше их
+# импортировал только redcat_scraper.py — сборщик-скрипт. Веб-сканер
+# собирает в процессе студии, и без этих импортов любой http-источник
+# падал «неизвестная стратегия скачивания «http»»: в реестре были только
+# браузерные фетчеры. Импорт здесь, а не у вызывающего: collect_source не
+# должен зависеть от того, какой скрипт его позвал.
+from redcat.collection import scrape_http  # noqa: F401
+from redcat.collection import scrape_imap  # noqa: F401
 from redcat.collection.scrape_browser import _collect_source_browser_xhr, collect_source_browser
 from redcat.collection.scrape_pages import fetch_pages
 from redcat.collection.scrape_probe import probe_live_values
@@ -22,22 +30,54 @@ def collect_source(spec, session, token, params, collected):
             return _collect_source_browser_xhr(spec, params)
         return collect_source_browser(spec, session, token, params, collected)
 
-    url = spec.resolved_url(params)
+    # У источника, дробящегося по шаблону (mr_object: …/objects/{value}),
+    # базовый url без значения не разрешается: resolved_url подставляет
+    # только env-параметры и падает на {value}. Адрес собирается заново
+    # на каждое значение из split_url_template (scrape_split), поэтому
+    # здесь пустая строка, а не исключение на весь источник.
+    split_by_template = (bool(spec.split_url_template)
+                         and bool(spec.split_values_from))
+    url = "" if split_by_template else spec.resolved_url(params)
 
     # Дробление запроса по значениям поля (обход лимита окна пагинации).
     if (spec.split_param or spec.split_url_template) and spec.split_values_from:
-        parent = collected.get(spec.split_values_from)
-        if not parent:
+        parent = collected.get(spec.split_values_from) or []
+        if not parent and not spec.split_values_extra:
             logging.error("[%s] источник-родитель '%s' пуст — пропуск.",
                           spec.key, spec.split_values_from)
             print(f"  ⚠️ [{spec.key}] нет данных родителя "
                   f"'{spec.split_values_from}' — пропускаем.")
             return [], True, None
+        if not parent:
+            # Родитель не собрался (упавший справочник регионов), но в
+            # спеке есть статический список — идём по нему. Без этого
+            # временный сбой справочника обнулял бы весь источник.
+            logging.warning("[%s] родитель '%s' пуст — работаю по "
+                            "split_values_extra (%d знач.)", spec.key,
+                            spec.split_values_from,
+                            len(spec.split_values_extra))
+            print(f"  ⚠️ [{spec.key}] родителя '{spec.split_values_from}' "
+                  f"нет — беру {len(spec.split_values_extra)} значений "
+                  f"из статического списка спека.")
 
         values = {_get_field(r, spec.split_values_field) for r in parent
                   if _get_field(r, spec.split_values_field) is not None}
-        values |= set(spec.split_values_extra or ())
-        values = sorted(values, key=str)
+        # split_values_extra по конвенции проекта — строки (это требует
+        # spec_validator.shape_errors), а значения из родителя приходят
+        # числами. Без нормализации 20003956 и "20003956" дали бы ДВА
+        # прохода по одному региону: лишние запросы и удвоенный total.
+        # Первый встретившийся объект (значение родителя) и сохраняем.
+        uniq = {}
+        for v in list(values) + list(spec.split_values_extra or ()):
+            uniq.setdefault(str(v), v)
+        values = sorted(uniq.values(), key=str)
+        # value -> строка родителя: из неё подставляются именованные
+        # плейсхолдеры в split_url_template (см. scrape_split).
+        value_rows = {}
+        for r in parent:
+            v = _get_field(r, spec.split_values_field)
+            if v is not None:
+                value_rows.setdefault(str(v), r)
 
         # Если URL для каждого значения собирается из шаблона
         # (split_url_template), то стандартные проверки неприменимы:
@@ -45,15 +85,12 @@ def collect_source(spec, session, token, params, collected):
         # а split_param пустой. Пропускаем probe_total, probe_live_values
         # и preflight_check_split, идём сразу на сбор.
         if spec.split_url_template:
-            total = None
             print(f"  ℹ️ [{spec.key}] используется split_url_template — "
                   f"пробные запросы пропущены")
         else:
             # probe_total без фильтров для split-источника
             # даёт total по всей стране — вводит в заблуждение.
             # Настоящая сумма собирается в fetch_split_async.
-            total = None
-
             live = probe_live_values(url, session, spec, parent)
             sample = live[:3] or values[:min(5, len(values))]
             if live:
@@ -75,47 +112,40 @@ def collect_source(spec, session, token, params, collected):
                                        treat_as_complete=False)
                 print(f"  ⛔ Сбор источника '{spec.key}' остановлен.")
                 logging.error("[%s] preflight провален:\n%s", spec.key, diag)
-                return [], True, total
+                return [], True, None
             if diag:
                 print(f"  ✅ [{spec.key}] предпроверка пройдена — {diag}")
 
-        rows, inc, suspect, _reported_total_sum = asyncio.run(
-fetch_split_async(url, values, token, spec))
+        # total — агрегированный заявленный total API (сумма по чанкам),
+        # raw_sum — сумма СЫРЫХ записей (до препроцессора/дедупа).
+        rows, inc, suspect, total, raw_sum = asyncio.run(
+            fetch_split_async(url, values, token, spec, value_rows))
 
-        # ДЕДУП: API отдаёт одну и ту же квартиру под разными каналами
-        # (FSK / FSK_APP / DSK / DSK_ADVERTISE). В split-режиме каждая
-        # копия приходит отдельно, нужно схлопнуть по id_field.
-        _dedup_removed = 0
-        if getattr(spec, "id_field", None) and rows:
-            _seen, _uniq = set(), []
-            for _r in rows:
-                _rid = _r.get(spec.id_field) if isinstance(_r, dict) else None
-                if _rid is None:
-                    _uniq.append(_r)
-                    continue
-                _k = str(_rid)
-                if _k in _seen:
-                    continue
-                _seen.add(_k)
-                _uniq.append(_r)
-            _dedup_removed = len(rows) - len(_uniq)
-            if _dedup_removed:
-                print(f"  🧹 [{spec.key}] убрано дублей по {spec.id_field}: "
-                      f"{_dedup_removed}")
-            rows = _uniq
+        # Дедуп по id_field здесь НЕ делаем: единый слой дедупликации —
+        # scrape_dedup.dedup_rows после нормализации в redcat_scraper
+        # (он работает на post-mapping колонках и выбирает «самую свежую»
+        # строку). Ранний сырой дедуп на id_field часто попадал в
+        # несуществующий ключ (no-op) и выбрасывал свежие строки.
 
-        if suspect and total is None:
-            inc = True
-        elif suspect and total is not None and len(rows) >= total:
-            pass
-        elif suspect:
-            inc = True
+        # Подозрительные значения (HTTP 5xx без данных): если агрегированный
+        # total собран — пустые значения это реальные пустые ЖК, иначе
+        # запуск помечаем неполным.
+        if suspect:
+            if total is not None and raw_sum >= total:
+                pass
+            else:
+                inc = True
 
-        # total от API считает копии по каналам; после дедупа rows меньше
-        # total — это нормально, а не потеря данных.
-        if total is not None and len(rows) < total and not _dedup_removed:
-            share = 100.0 * len(rows) / total
-            print(f"  собрано {len(rows)} из {total} ({share:.1f}%)")
+        # Контроль полноты для дробящихся источников — тем же механизмом,
+        # что и для обычных (fetch_pages): сравниваем СЫРОЕ количество
+        # с агрегированным заявленным total по чанкам. Как и в fetch_pages,
+        # сравниваем сырое до препроцессора: препроцессор мог законно
+        # отбросить часть записей (нежилые помещения), а API-total
+        # считает именно сырые (включая копии по каналам).
+        if total is not None and raw_sum < total:
+            share = 100.0 * raw_sum / total
+            print(f"  [{spec.key}] собрано {raw_sum} сырых из {total} "
+                  f"по данным API ({share:.1f}%)")
             if share < 80:
                 inc = True
 

@@ -4,12 +4,44 @@ from __future__ import annotations
 import asyncio
 import logging
 from redcat.sources import registry as src
-from redcat.collection.scrape_config import REQUEST_TIMEOUT
+from redcat.collection.scrape_config import (ES_WINDOW, REQUEST_TIMEOUT,
+                                             concurrency_slots)
 from redcat.collection.scrape_env import aiohttp
+from redcat.collection import scrape_log as _log
 from redcat.collection.scrape_pages import _fetch_json, _next_url, _set_query_param, find_total
+from redcat.collection.scrape_token import portal_host
 
 
-ES_WINDOW = 10_000
+def _auth_headers(spec, token, url=""):
+    """Заголовки асинхронного обхода: у каждого контура доступа свои.
+
+    Портал (`api.redcat.ai`) принимает `Authorization: Bearer …`, а CRM
+    смотрит на `X-Auth-Token` и требует рядом `X-Tenant-Id` — без него
+    отвечает 401 даже с живым токеном. Тенант берётся из данных входа.
+    Шлюз кабинета (`gw.app.redcat-infra.ru`, realm "cabinet") — отдельный
+    контур: `X-Tenant-Id` обязателен, а Bearer подставляется только когда
+    задан `REDCAT_CABINET_TOKEN`; за заголовки целиком отвечает
+    `cabinet_auth.headers()`.
+
+    Токен портала уходит только на портал-хост (`portal_host`): внешним
+    партнёрским API он не нужен, а отдавать чужой домен ключ доступа к своим
+    данным — не «дополнительный заголовок», а утечка credentials. Адрес
+    необязательен в сигнатуре только для старых вызовов; без адреса токен
+    не едет никуда — правило «не знаю хост → не отдаю ключ».
+    """
+    realm = getattr(spec, "auth_realm", "")
+    if realm == "cabinet":
+        from redcat.collection import cabinet_auth
+        return cabinet_auth.headers()
+    if realm == "crm":
+        from redcat.collection import crm_auth
+        payload = crm_auth.load_cache() or {}
+        if payload.get("token"):
+            return crm_auth.headers_for(payload)
+        return {"X-Auth-Token": token, "Accept": "application/json"}
+    if token and portal_host(url):
+        return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    return {"Accept": "application/json"}
 
 
 def _get_field(row, field):
@@ -53,7 +85,7 @@ async def preflight_check_split(base_url, sample_values, token, spec):
     """
     if not sample_values:
         return True, None
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = _auth_headers(spec, token, base_url)
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
     sep = "&" if "?" in base_url else "?"
     results = []
@@ -114,7 +146,8 @@ async def preflight_check_split(base_url, sample_values, token, spec):
                   + (f", всего по региону {unfiltered_total}" if unfiltered_total else ""))
 
 
-async def _fetch_one_split(value, session, semaphore, spec, base_url):
+async def _fetch_one_split(value, session, semaphore, spec, base_url,
+                           row=None):
     label = f"{spec.key}:{value}"
     sep = "&" if "?" in base_url else "?"
     if spec.split_url_template:
@@ -123,6 +156,17 @@ async def _fetch_one_split(value, session, semaphore, spec, base_url):
         # filter[region_id]={region_id} — без него API отвечает HTTP 422.
         import os as _os
         raw_url = spec.split_url_template.replace("{value}", str(value))
+        # Плейсхолдеры из строки родителя — раньше, чем окружение:
+        # {region_id} должен браться РЕГИОНА САМОГО ОБЪЕКТА, а не
+        # общим REDCAT_REGION_ID, иначе при много-регионном сборе фильтр
+        # разошёлся бы с id в пути и API отдал пусто.
+        if row:
+            for _k, _v in row.items():
+                if _v is None or isinstance(_v, (list, dict)):
+                    continue
+                ph = "{" + str(_k) + "}"
+                if ph in raw_url:
+                    raw_url = raw_url.replace(ph, _url_safe(_v))
         for _name, _val in _os.environ.items():
             if _name.startswith("REDCAT_"):
                 _key = _name[len("REDCAT_"):].lower()
@@ -194,7 +238,17 @@ async def _fetch_one_split(value, session, semaphore, spec, base_url):
             if not isinstance(items, list):
                 logging.warning("[%s] стр.%d: в ответе нет списка записей.",
                                 label, page)
+                print(f"\n  ❌ [{label}] стр.{page}: в ответе нет списка записей — "
+                      f"проверьте data_path в конфиге источника.")
+                incomplete = True
                 break
+
+            # Клеймо значения дробления: строка помнит, из какого региона
+            # (значения split) она собрана — это читает дочерний источник.
+            if spec.split_stamp_field and value is not None:
+                for it in items:
+                    if isinstance(it, dict):
+                        it.setdefault(spec.split_stamp_field, value)
 
             # Проверка повторов: если страница целиком состоит из уже
             # виденных id — фильтр игнорируется, обход значения нужно
@@ -237,11 +291,21 @@ async def _fetch_one_split(value, session, semaphore, spec, base_url):
             "достигнут даже для одного значения split.",
             label, fetched_raw, total)
         incomplete = True
-    return rows, incomplete, last_status, total
+    # fetched_raw возвращаем наверх: по нему scrape_collect сверяет
+    # полноту split-запуска с агрегированным total API (как и для
+    # обычных источников сравнение идёт по СЫРЫМ записям, до
+    # препроцессора и дедупа).
+    return rows, incomplete, last_status, total, fetched_raw
 
 
-async def fetch_split_async(base_url, values, token, spec):
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+def _url_safe(v) -> str:
+    """Значение поля родителя в URL: скаляр, пробелы и % закодированы."""
+    from urllib.parse import quote
+    return quote(str(v), safe="")
+
+
+async def fetch_split_async(base_url, values, token, spec, value_rows=None):
+    headers = _auth_headers(spec, token, base_url)
     # Явный connect + sock_read: если сервер открыл соединение и молчит —
     # оборвём через sock_read секунд, а не будем висеть до total.
     timeout = aiohttp.ClientTimeout(
@@ -249,23 +313,31 @@ async def fetch_split_async(base_url, values, token, spec):
         connect=REQUEST_TIMEOUT,
         sock_read=REQUEST_TIMEOUT,
     )
-    semaphore = asyncio.Semaphore(spec.concurrency)
+    semaphore = asyncio.Semaphore(concurrency_slots(spec))
     out, any_incomplete, done, failed, empty_ok, suspect = [], False, 0, 0, 0, 0
     status_counts = {}
     _reported_total_sum = 0  # сумма total по всем split-значениям
     _reported_total_n = 0    # сколько раз total пришёл
+    _fetched_raw_sum = 0     # сумма СЫРЫХ записей по чанкам (до препроцессора)
     total = len(values)
 
     print(f"  📡 [{spec.key}] дробление по {spec.split_param}: "
           f"{total} значений, параллельность {spec.concurrency}")
 
     async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
+        value_rows = value_rows or {}
         tasks = [asyncio.create_task(
-            _fetch_one_split(v, session, semaphore, spec, base_url)) for v in values]
+            _fetch_one_split(v, session, semaphore, spec, base_url,
+                             value_rows.get(str(v)))) for v in values]
+        # Частота строк прогресса: по одному источнику — живая перезаписываемая
+        # строка, при параллельном сборе — ~20 строк на источник (см. scrape_log).
+        step = _log.progress_step(total)
         for coro in asyncio.as_completed(tasks):
-            rows, inc, status, _t = await coro
+            rows, inc, status, _t, _raw_n = await coro
             if _t is not None:
                 _reported_total_sum += _t
+                _reported_total_n += 1
+            _fetched_raw_sum += _raw_n
             out.extend(rows)
             any_incomplete |= inc
             done += 1
@@ -278,10 +350,13 @@ async def fetch_split_async(base_url, values, token, spec):
                     suspect += 1
                 else:
                     empty_ok += 1
-            if done % 1 == 0 or done == total:
+            if done % step == 0 or done == total:
                 print(f"\r  📡 [{spec.key}] {done}/{total} — записей: {len(out)}",
                       end="", flush=True)
-    print()
+    if not _log.is_parallel():
+        # В последовательном режиме прогресс жил в одной строке без перевода —
+        # его и закрываем. В параллельном каждая строка уже закончена.
+        print()
 
     ok = total - failed - empty_ok - suspect
     print(f"  {'⚠️ ЧАСТИЧНО' if any_incomplete else '✅'} всего: {len(out)} записей. "
@@ -300,4 +375,12 @@ async def fetch_split_async(base_url, values, token, spec):
                   f"\"concurrency\" у источника '{spec.key}' в sources/*.json "
                   f"(сейчас {spec.concurrency}).")
 
-    return out, any_incomplete, suspect, _reported_total_sum
+    # Агрегированный заявленный total по чанкам: считаем его осмысленным
+    # только если хотя бы одно значение вернуло total. Иначе — None
+    # (сверять полноту не с чем), как и у обычных источников.
+    _reported = _reported_total_sum if _reported_total_n else None
+    if _reported is not None and _fetched_raw_sum < _reported:
+        print(f"  ⚠️ [{spec.key}] sum total по чанкам {_reported}, "
+              f"собрано сырых {_fetched_raw_sum} — возможен неполный запуск.")
+
+    return out, any_incomplete, suspect, _reported, _fetched_raw_sum

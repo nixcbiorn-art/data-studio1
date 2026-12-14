@@ -355,4 +355,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     raise SystemExit(main())

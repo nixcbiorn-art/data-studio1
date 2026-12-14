@@ -60,3 +60,28 @@ def resolve_token(cli_token):
         except (OSError, OverflowError, ValueError):
             pass
     return token
+
+
+# ──────────────────────────────────────────────────────────────
+#  КОМУ ПОЛОЖЕН ТОКЕН ПОРТАЛА
+# ──────────────────────────────────────────────────────────────
+#: Хосты портала недвижимости. Всё остальное — чужие контуры доступа: у CRM
+#: своя выдача (X-Auth-Token), у шлюза кабинета своя (Bearer + X-Tenant-Id),
+#: у партнёрских API портал вообще не спрашивает ключ.
+PORTAL_HOSTS = ("api.redcat.ai",)
+
+
+def portal_host(url: str) -> bool:
+    """Токен портала кладём только своим хостам.
+
+    Раньше заголовок `Authorization: Bearer <REDCAT_TOKEN>` уезжал вместе с
+    запросом на любой адрес, включая внешние партнёрские API: «лишние
+    заголовки» кончались там, где их никто не просил. Проверка одна и та же
+    для `requests`-сессии сборщика и для aiohttp-обхода дробления.
+    """
+    try:
+        from urllib.parse import urlsplit
+        host = (urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    return any(host == h or host.endswith("." + h) for h in PORTAL_HOSTS)

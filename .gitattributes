@@ -1,0 +1,14 @@
+# Переводы строк: в рабочей копии везде LF — так и храним в репозитории,
+# чтобы клон на любой ОС выглядел одинаково.
+* text=auto eol=lf
+
+# Бинарные файлы — не сливать построчно и не портить
+*.db      binary
+*.db-wal  binary
+*.db-shm  binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.ico     binary
+*.xlsx    binary
+*.parquet binary

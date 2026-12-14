@@ -19,8 +19,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
+import re
 import sqlite3
 import statistics
 try:
@@ -37,13 +39,62 @@ MIN_GROUP_SIZE = 8    # меньше записей в группе — выбр
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 
 
+def _parse_number(s: str):
+    """Разбирает число из строки с разделителями тысяч.
+
+    Прежняя наивная замена «запятая → точка» ломала западный формат:
+    «1,234.56» превращалось в «1.234.56» и становилось None. Правила:
+      • обе запятые и точки — десятичный разделитель тот, что правее всех
+        («1,234.56» → 1234.56, «1.234,56» → 1234.56);
+      • только запятые — одна запятая и ≤3 цифры после неё (и только цифры
+        до неё) → десятичная («1,5», «12 500,5»); несколько запятых с
+        группами ровно по 3 цифры → тысячи («1,234,567»); иначе — это
+        похожо на список через запятую, число не разбираем;
+      • после приведения строка обязана быть валидным float.
+    """
+    t = s.replace("\xa0", "").strip()
+    if not t:
+        return None
+    # пробелы — разделители тысяч: «12 500 000»
+    t = re.sub(r"\s+", "", t)
+    try:
+        return float(t)  # чистое число без тысяч
+    except ValueError:
+        pass
+    has_dot, has_comma = "." in t, "," in t
+    if has_dot and has_comma:
+        if t.rfind(".") > t.rfind(","):
+            cand = t.replace(",", "")           # «1,234.56»
+        else:
+            cand = t.replace(".", "").replace(",", ".")  # «1.234,56»
+        # после схлопывания должна остаться обычная десятичная запись
+        if not re.fullmatch(r"[+-]?\d+(\.\d+)?", cand):
+            return None
+        return float(cand)
+    if has_comma:
+        parts = t.split(",")
+        if len(parts) == 2:
+            head, tail = parts
+            # «1,5» / «12500,5» — запятая как десятичная точка (русский стиль):
+            # до неё только цифры, после — не больше трёх
+            if re.fullmatch(r"[+-]?\d+", head) and re.fullmatch(r"\d{1,3}", tail):
+                return float(f"{head}.{tail}")
+            return None
+        # «1,234,567» — тысячи, если группы ровно по три цифры
+        if (re.fullmatch(r"[+-]?\d{1,3}", parts[0])
+                and all(re.fullmatch(r"\d{3}", p) for p in parts[1:])):
+            return float(parts[0] + "".join(parts[1:]))
+        return None
+    return None
+
+
 def _num(v):
     if v is None or isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
         return None if isinstance(v, float) and (math.isnan(v) or math.isinf(v)) else float(v)
     try:
-        return float(str(v).replace("\xa0", "").replace(" ", "").replace(",", "."))
+        return _parse_number(str(v))
     except (TypeError, ValueError):
         return None
 
@@ -314,6 +365,126 @@ def detect_data_anomalies(rows, spec, z_threshold=DEFAULT_Z, max_per_kind=50):
 
 
 # ──────────────────────────────────────────────────────────────
+#  2a2. САМОСОГЛАСОВАННОСТЬ ПОЛЕЙ (price_m2 ↔ price/area и т.п.)
+# ──────────────────────────────────────────────────────────────
+def detect_consistency_violations(rows, spec, max_examples=3):
+    """Проверяет declared в спеке соотношения полей (spec.consistency_checks).
+
+    Формат проверки в JSON источника:
+        {"field": "price_m2",
+         "ratio": ["price", "total_area"],   # field ≈ ratio[0] / ratio[1]
+         "tolerance": 0.15}                  # относительный допуск
+    Пример из практики: у ~4% витрины price_m2 расходится с price/total_area
+    сильнее 15% — часть расхождений объясняется балконами (площадь считается
+    с ними, цена — без), поэтому порог мягкий, а кластеры по ЖК показывают,
+    где расхождение системное, а не одиночный брак.
+    """
+    anomalies = []
+    checks = getattr(spec, "consistency_checks", None) or []
+    if not rows or not checks:
+        return anomalies
+    source = spec.key
+    id_field, name_field = spec.id_field, spec.name_field
+
+    for chk in checks:
+        fld = chk.get("field")
+        ratio = chk.get("ratio") or []
+        if not fld or len(ratio) != 2:
+            continue
+        try:
+            tol = float(chk.get("tolerance", 0.15))
+        except (TypeError, ValueError):
+            tol = 0.15
+        bad, checked, rels = [], 0, []
+        by_group = {}
+        gfld = spec.group_fields[0] if spec.group_fields else None
+        for r in rows:
+            f = _num(r.get(fld))
+            n = _num(r.get(ratio[0]))
+            d = _num(r.get(ratio[1]))
+            if f is None or n is None or d is None or f <= 0 or n <= 0 or d <= 0:
+                continue
+            expected = n / d
+            checked += 1
+            rel = abs(f - expected) / expected
+            if rel > tol:
+                bad.append((r, f, expected, rel))
+                rels.append(rel)
+                if gfld:
+                    g = r.get(gfld)
+                    if g not in (None, ""):
+                        by_group[g] = by_group.get(g, 0) + 1
+        if not bad or not checked:
+            continue
+        share = len(bad) / checked
+        med_rel = statistics.median(rels)
+        top_groups = sorted(by_group.items(), key=lambda kv: -kv[1])[:2]
+        groups_txt = (", " + "; чаще всего: " +
+                      ", ".join(f"{g} ({c})" for g, c in top_groups)
+                      ) if top_groups else ""
+        examples = ", ".join(
+            str(r.get(name_field) or r.get(id_field)) for r, *_ in bad[:max_examples])
+        anomalies.append(_anomaly(
+            source, "consistency_violation",
+            "warning" if share >= 0.05 else "info",
+            f"«{fld}» не сходится с {ratio[0]}/{ratio[1]} у {len(bad)} из "
+            f"{checked} записей ({share*100:.1f}%, медианное расхождение "
+            f"{med_rel*100:.0f}%, допуск {tol*100:.0f}%){groups_txt}. "
+            f"Примеры: {examples}.",
+            metric=fld, value=len(bad), expected=0,
+            deviation=round(med_rel, 3),
+            entity=str(bad[0][0].get(id_field, "")),
+        ))
+    return anomalies
+
+
+def detect_zero_filled_fields(rows, spec, min_count=30, min_share=0.30):
+    """Числовые поля, заполненные нулём «как пропуском».
+
+    Классическая ловушка этого проекта: full_payment_price забит нулями,
+    price=0 означает «цена по запросу». Ноль в таком поле участвует в
+    медианах/min-max и молча ломает статистику. Поля из positive_fields не
+    трогаем: там нулём считать нельзя — это отдельная аномалия
+    (impossible_value).
+    """
+    anomalies = []
+    if not rows:
+        return anomalies
+    skip = set(spec.positive_fields or ()) | {spec.id_field}
+    for fld in spec.numeric_fields:
+        if fld in skip:
+            continue
+        values = [_num(r.get(fld)) for r in rows]
+        values = [v for v in values if v is not None]
+        if len(values) < min_count:
+            continue
+        zeros = sum(1 for v in values if v == 0)
+        if zeros / len(values) >= min_share:
+            anomalies.append(_anomaly(
+                spec.key, "zero_filled_field", "info",
+                f"Поле «{fld}» у {zeros} из {len(values)} заполненных значений "
+                f"равно нулю ({100*zeros/len(values):.0f}%) — скорее всего это "
+                f"не настоящая цена/площадь, а пропуск. В агрегатах "
+                f"(медиана, min/max) ноль надо исключать.",
+                metric=fld, value=zeros, expected=0,
+                deviation=round(100 * zeros / len(values), 1),
+            ))
+    return anomalies
+
+
+def dedup_anomaly(source, removed, examples, id_field=""):
+    """Аномалия-памятка: в исходном фиде были дубли, они убраны дедупом."""
+    sample = (", " + ", ".join(map(str, examples[:3]))) if examples else ""
+    return _anomaly(
+        source, "duplicate_ids", "info",
+        f"В исходном фиде {removed} повторяющихся записей "
+        f"({id_field or 'id'}){sample} — оставлены самые свежие, остальные "
+        f"убраны до сохранения и сравнения.",
+        metric=id_field, value=removed, expected=0,
+    )
+
+
+# ──────────────────────────────────────────────────────────────
 #  2b. ОДИНАКОВЫЕ ЗНАЧЕНИЯ У РАЗНЫХ ЗАПИСЕЙ («одинаковые цены»)
 # ──────────────────────────────────────────────────────────────
 def detect_identical_value_clusters(rows, spec, min_unique_ratio=0.3, min_count=8,
@@ -427,7 +598,7 @@ def detect_frozen_records(stats_db, source, rows, spec, min_runs=5,
         return anomalies
 
     try:
-        with sqlite3.connect(f"file:{stats_db}?mode=ro", uri=True, timeout=15) as conn:
+        with contextlib.closing(sqlite3.connect(f"file:{stats_db}?mode=ro", uri=True, timeout=15)) as conn:
             hist = conn.execute("""
                 SELECT record_id, field, value FROM (
                     SELECT record_id, field, run_id, value,

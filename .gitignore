@@ -1,54 +1,46 @@
-# ── Секреты ──────────────────────────────────────────────
+# Секреты и кэши токенов — в репозиторий НИКОГДА
 .env
-.env.*
-!.env.example
+.crm_token.json
+tg_run_settings.json
 
-# ── Локальные данные пользователя ────────────────────────
-studio.db
-studio.db-wal
-studio.db-shm
-
-# ── Собранные данные и выгрузки ──────────────────────────
+# Собранные данные и история (гигабайты, восстанавливаются сбором)
 reports/
-!reports/.gitkeep
-
 history/
-!history/.gitkeep
-
-# ── Профили браузера (cookies, localStorage, кэш) ────────
+exports/
+backups/
 browser_profiles/
+Temp/
 
-# ── Логи ─────────────────────────────────────────────────
+# Ручные выгрузки и отчёты (данные, а не код)
+problem_hc/
+*.xlsx
+*.parquet
+
+# Локальные базы и состояния
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Логи
 *.log
 run_log.txt
+watch_log.txt
+studio_out.txt
+studio_err.txt
+restart_log.txt
 
-# ── Python ───────────────────────────────────────────────
+# Артефакты Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
-*.egg-info/
+*.pyc
 .venv/
 venv/
-env/
+
+# Кэши тестов и линтеров
 .pytest_cache/
 .mypy_cache/
-.coverage
-htmlcov/
+.ruff_cache/
 
-# ── Резервные копии ──────────────────────────────────────
+# Следы ручных правок
 *.bak
-*.bak*
-*.backup
-
-# ── Редакторы и ОС ───────────────────────────────────────
-.vscode/
-.idea/
-*.swp
-*~
-.DS_Store
-Thumbs.db
-desktop.ini
+*.bak_*

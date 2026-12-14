@@ -286,8 +286,13 @@ def _kpi(label: str, value, cls: str = "") -> str:
             f'<div class="kv">{_esc(value)}</div></div>')
 
 
-def _bar_list(items: list, max_items: int = 30) -> str:
-    """items: [(label, value_0_100)] — худшие уже сверху."""
+def _bar_list(items: list, max_items: int = 30, unit: str = "полей") -> str:
+    """items: [(label, value_0_100)] — худшие уже сверху.
+
+    unit — единица измерения в подписи обрезки («полей» / «групп»):
+    полоски срезаются по max_items, и хвост обязан честно говорить,
+    сколько объектов скрыто и чем именно они являются.
+    """
     if not items:
         return '<div class="empty">нет данных</div>'
     rows = []
@@ -306,7 +311,7 @@ def _bar_list(items: list, max_items: int = 30) -> str:
     tail = ""
     if len(items) > max_items:
         tail = (f'<div class="muted" style="margin-top:8px">'
-                f'…и ещё {len(items) - max_items} полей. '
+                f'…и ещё {len(items) - max_items} {unit}. '
                 f'Полный список — во вкладке «Заполненность» приложения.</div>')
     return f'<div class="bar-list">{"".join(rows)}</div>{tail}'
 
@@ -345,7 +350,16 @@ def _records_block(t: dict, threshold: float) -> str:
     """Секция «Записи ниже порога»."""
     records = t["records"]
     if not records:
-        return ""
+        # Пустота без причины читается как «проблем нет» — называем причину.
+        return f'''
+        <div class="card">
+          <h3>Записи ниже порога</h3>
+          <div class="empty">
+            нет записей, потому что таблица пуста — считать заполненность
+            не по чему.
+          </div>
+        </div>
+        '''
     below = sorted((r for r in records if r["pct"] < threshold),
                    key=lambda r: r["pct"])
     if not below:
@@ -403,9 +417,10 @@ def _groups_block(t: dict) -> str:
     field = t.get("group_field")
     if not groups or not field:
         return ""
-    # худшие сверху
+    # худшие сверху; в полоски идёт ПОЛНЫЙ список — иначе хвост «ещё N»
+    # считает не то, что реально скрыто (см. _bar_list)
     ordered = sorted(groups, key=lambda g: (g["avg_pct"] is None, g["avg_pct"]))
-    items = [(g["group"] or "(пусто)", g["avg_pct"]) for g in ordered[:40]]
+    items = [(g["group"] or "(пусто)", g["avg_pct"]) for g in ordered]
     label = field_labels.label_for(field)
     return f'''
     <div class="card">
@@ -418,7 +433,7 @@ def _groups_block(t: dict) -> str:
         Средняя заполненность записей группы. Много пустых ЖК или
         застройщиков — типичный след неполного сбора данных.
       </div>
-      {_bar_list(items, max_items=25)}
+      {_bar_list(items, max_items=25, unit="групп")}
       <div class="scroll" style="max-height:340px;margin-top:12px">
         <table>
           <thead><tr><th>группа</th><th>записей</th><th>средний %</th>
@@ -456,6 +471,10 @@ def _table_summary_pills(t: dict, threshold: float) -> str:
     below = sum(1 for r in t["records"] if r["pct"] < threshold)
     if below:
         pills.append(f'<span class="pill warn">записей &lt; {threshold:g}%: {below}</span>')
+    elif not t["records"]:
+        # Зелёная пилюля «все записи ≥» при нуле записей — ложное «всё чисто».
+        pills.append('<span class="pill gray">нет записей, потому что '
+                     'таблица пуста</span>')
     else:
         pills.append(f'<span class="pill ok">все записи ≥ {threshold:g}%</span>')
     return " ".join(pills)
@@ -486,8 +505,16 @@ def _table_block(t: dict, threshold: float) -> str:
 def render(data: list, out_path: Path, threshold: float = 80.0) -> Path:
     if not data:
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        # Пустой отчёт без причины читается как «проблем нет» — называем её.
         out_path.write_text(
-            "<html><body>нет данных</body></html>", encoding="utf-8")
+            '<!DOCTYPE html>\n<html lang="ru"><head><meta charset="utf-8">'
+            '<title>Заполненность данных Redcat</title></head><body>'
+            '<h1>Заполненность данных Redcat</h1>'
+            '<p>нет данных, потому что ни одна таблица не была собрана: '
+            'в базе нет таблиц или все они отфильтрованы. Сначала выполните '
+            'сбор (python -m redcat.collection.redcat_scraper) или демо-набор '
+            '(python -m redcat.tools.demo_data).</p>'
+            '</body></html>', encoding="utf-8")
         return out_path
 
     # сводные KPI
@@ -515,8 +542,9 @@ def render(data: list, out_path: Path, threshold: float = 80.0) -> Path:
             kpi_cls(avg_overall))}
       {_kpi("Полей ниже 50%", total_low_fields,
             "bad" if total_low_fields else "ok")}
-      {_kpi(f"Записей ниже {threshold:g}%", total_below,
-            "warn" if total_below else "ok")}
+      {_kpi(f"Записей ниже {threshold:g}%",
+            "—" if not total_records else total_below,
+            "" if not total_records else ("warn" if total_below else "ok"))}
     </div>
     '''
 
@@ -536,7 +564,7 @@ def render(data: list, out_path: Path, threshold: float = 80.0) -> Path:
             f'  <td class="num">{t["records_total"]:,}</td>'.replace(",", "\u202f") +
             f'  <td class="num">{len(t["fields"])}</td>'
             f'  <td class="num"><span class="pill {_class_of(ov)}">'
-            f'    {ov:.1f}%</span></td>'
+            f'    {_fmt_pct(ov)}</span></td>'
             f'  <td class="num">{low}</td>'
             f'  <td class="num">{below}</td>'
             f'</tr>'
@@ -675,4 +703,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     sys.exit(main())

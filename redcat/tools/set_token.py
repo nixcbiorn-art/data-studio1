@@ -62,4 +62,6 @@ def main():
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     main()

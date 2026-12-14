@@ -21,6 +21,9 @@
 from __future__ import annotations
 
 from redcat.core import paths
+# Маскирование секрет-сегментов пути в логах (токены, вшитые в URL
+# источника). Только отображение — запросы идут по оригинальному URL.
+from redcat.sources.reg_core import mask_url_secrets as _mask_url
 import json
 import logging
 import time
@@ -49,6 +52,12 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
               "Chrome/122.0.0.0 Safari/537.36")
 
 DEFAULT_TIMEOUT = 30_000   # мс
+
+# Таймаут именно НАВИГАЦИИ (page.goto), отдельно от DEFAULT_TIMEOUT:
+# Qrator и перегруженные бэкенды иногда держат первый ответ дольше 30 секунд.
+# Таймаут goto у нас НЕ фатален — после него DOM всё равно читается: тело
+# ответа может догрузиться позже самого таймаута.
+NAV_TIMEOUT = 60_000
 
 
 class BrowserNotInstalled(RuntimeError):
@@ -146,7 +155,8 @@ class BrowserFetcher:
             route.continue_()
             return
 
-        logging.warning("[%s] заблокирован %s %s", self.source_key, method, url)
+        logging.warning("[%s] заблокирован %s %s", self.source_key, method,
+                        _mask_url(url))
         route.abort()
 
     def fetch(self, url: str, wait_for: str = "",
@@ -165,7 +175,8 @@ class BrowserFetcher:
         return page.content()
 
     def fetch_json(self, url: str, wait_for: str = "",
-                   wait_ms: int = 0, retries: int = 2):
+                   wait_ms: int = 0, retries: int = 2,
+                   goto_timeout_ms: int = NAV_TIMEOUT):
         """Открывает URL и вытаскивает JSON из тела.
 
         Qrator (samolet.ru) отдаёт HTML-челлендж вместо JSON, а сам JSON
@@ -176,12 +187,22 @@ class BrowserFetcher:
         Параметр wait_ms — минимальная пауза перед чтением. Реально
         ожидание может быть дольше: столько, сколько нужно Qrator'у на
         проверку (обычно 2–5 секунд, иногда до 10).
+
+        Таймаут `page.goto` (goto_timeout_ms) не считается провалом
+        попытки: соединение может догрузиться позже, поэтому после таймаута
+        DOM читается всё равно.
         """
         page = self._page
         debug_path = BASE_DIR / "reports" / f"_debug_{self.source_key}.html"
 
         for attempt in range(1, retries + 1):
-            page.goto(url, wait_until="domcontentloaded")
+            try:
+                page.goto(url, wait_until="domcontentloaded",
+                          timeout=goto_timeout_ms)
+            except PWTimeout:
+                logging.warning(
+                    "[%s] goto: таймаут %d мс, читаем DOM всё равно: %s",
+                    self.source_key, goto_timeout_ms, _mask_url(url))
             if wait_for:
                 try:
                     page.wait_for_selector(wait_for, timeout=DEFAULT_TIMEOUT)
@@ -355,15 +376,29 @@ class AsyncBrowserFetcher:
             await route.continue_()
             return
         logging.warning("[%s] заблокирован %s %s",
-                        self.source_key, method, url)
+                        self.source_key, method, _mask_url(url))
         await route.abort()
 
-    async def fetch_json(self, url: str, wait_ms: int = 3000):
-        """Открывает URL в новой вкладке, ждёт появления JSON в DOM."""
+    async def fetch_json(self, url: str, wait_ms: int = 3000,
+                         goto_timeout_ms: int = NAV_TIMEOUT):
+        """Открывает URL в новой вкладке, ждёт появления JSON в DOM.
+
+        Таймаут `page.goto` (Qrator может долго держать первый ответ)
+        не вылетает наружу: предупреждаем в лог и читаем DOM всё равно —
+        тело ответа могло догрузиться позже таймаута. Если JSON не найден,
+        сохраняем дамп страницы (как в sync-версии) и возвращаем None.
+        """
         page = await self._context.new_page()
         try:
             await page.route("**/*", self._route_filter)
-            await page.goto(url, wait_until="domcontentloaded")
+            try:
+                await page.goto(url, wait_until="domcontentloaded",
+                                timeout=goto_timeout_ms)
+            except Exception as e:  # noqa: BLE001
+                logging.warning(
+                    "[%s] goto не завершился (%s: %s), читаем DOM всё равно: "
+                    "%s", self.source_key, type(e).__name__, e,
+                    _mask_url(url))
             try:
                 await page.wait_for_function(
                     "() => {const s = (document.body ? document.body.innerText : '').trim();"
@@ -383,6 +418,17 @@ class AsyncBrowserFetcher:
                         return json.loads(text)
                     except ValueError:
                         continue
+            # JSON не появился — дамп для разбора (челлендж? ошибка Qrator'а?)
+            try:
+                debug_path = (BASE_DIR / "reports"
+                              / f"_debug_{self.source_key}.html")
+                debug_path.parent.mkdir(parents=True, exist_ok=True)
+                debug_path.write_text(await page.content(),
+                                      encoding="utf-8")
+                logging.warning("[%s] JSON не найден в DOM, дамп: %s",
+                                self.source_key, debug_path)
+            except OSError as e:
+                logging.warning("не удалось сохранить дамп: %s", e)
             return None
         finally:
             try:

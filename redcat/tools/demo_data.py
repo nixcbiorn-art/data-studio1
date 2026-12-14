@@ -213,6 +213,8 @@ def _build_history(rnd, apt_count, hc_count, reg_count, tar_count) -> None:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     ap = argparse.ArgumentParser(description="Генератор демо-данных")
     ap.add_argument("--force", action="store_true", help="перезаписать существующую базу")
     sys.exit(build(ap.parse_args().force))
