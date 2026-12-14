@@ -15,6 +15,7 @@ Temp/
 problem_hc/
 *.xlsx
 *.parquet
+config/parsing_feeds_report.json
 
 # Локальные базы и состояния
 *.db

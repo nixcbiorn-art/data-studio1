@@ -272,7 +272,7 @@
   {
     "key": "feed_api_macro_sbercrm_com_estate_export_yandex_jyiu",
     "title": "Фид api.macro.sbercrm.com — фид Яндекса (2 объектов отчёта)",
-    "url": "https://api.macro.sbercrm.com/estate/export/yandex/jYiup3M_G7nIeIbSeRR07Fljam13x7KDTRu3yw1bL-p-jJl6QSwGDJAaea9hDv3cErwfVpE1HZ5ioUAMAZa_sRBNJq0c_bzdiXsRIjhgBY621Iqe7Ik8IrM5OopJI8XZ9SgbAvr0Xj18MTcyODk3NjQ2NnxiYWE0MQ/677-yandex.xml?feed_id=3052",
+    "url": "https://api.macro.sbercrm.com/estate/export/yandex/{feed_api_macro_sbercrm_com_estate_export_yandex_jyiu_token}/677-yandex.xml?feed_id=3052",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -377,7 +377,7 @@
   {
     "key": "feed_api_macro_sbercrm_com_estate_export_yandex_jyiu_2",
     "title": "Фид api.macro.sbercrm.com — фид Яндекса (3 объектов отчёта)",
-    "url": "https://api.macro.sbercrm.com/estate/export/yandex/jYiup3M_G7nIeIbSeRR07Fljam13x7KDTRu4zA1bL-p-jJl6QSwGDJAaea9hDv3cErwfVpE1HZ5ioUAMAZa_sRBNJq0c_bzdiXsRIjhgBY621Iqe7Ik8IrM5OotOI8Tb9SgbAvj0Xj18MTc3MDAzMzAwMXxjMDJmOA/680-yandex.xml?feed_id=3853",
+    "url": "https://api.macro.sbercrm.com/estate/export/yandex/{feed_api_macro_sbercrm_com_estate_export_yandex_jyiu_2_token}/680-yandex.xml?feed_id=3853",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -476,7 +476,7 @@
   {
     "key": "feed_api_macro_sbercrm_com_estate_export_yandex_jyiu_3",
     "title": "Фид api.macro.sbercrm.com — фид Яндекса (3 объектов отчёта)",
-    "url": "https://api.macro.sbercrm.com/estate/export/yandex/jYiup3M_G7nIeIbSeRR07Fljam13x7KDTRuzyQ1bL-p-jJl6QSwGDJAaea9hDv3cErwfVpE1HZ5ioUAMAZa_sRBNJq0c_bzdiXsRIjhgBY621Iqe7Ik8IrM5OolNI8Tb9SgbAvr0Xj18MTcwODUzNDUyMnxkMTFmOA/635-yandex.xml?feed_id=2587",
+    "url": "https://api.macro.sbercrm.com/estate/export/yandex/{feed_api_macro_sbercrm_com_estate_export_yandex_jyiu_3_token}/635-yandex.xml?feed_id=2587",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -561,7 +561,7 @@
   {
     "key": "feed_api_macrocrm_ru_estate_export_yandex_oza5_wiglt",
     "title": "Фид api.macrocrm.ru — фид Яндекса (19 объектов отчёта)",
-    "url": "https://api.macrocrm.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7qh3aTXLcTWdInddefntJn-Gx9oKTmqDosqdi_K_c8t7DgY12UvPknwk5s32xKmP7BLfrIEY6wyBolGBfU6W-dB5USAGekV1Uj98MTYyODg0MjM2NXwwMDE3MA/451-yandex.xml?feed_id=954",
+    "url": "https://api.macrocrm.ru/estate/export/yandex/{feed_api_macrocrm_ru_estate_export_yandex_oza5_wiglt_token}/451-yandex.xml?feed_id=954",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -665,7 +665,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_avito3_e2osnmq",
     "title": "Фид api.macroserver.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/avito3/e2OsnmQIpx7q6mRRDX5Al99ig_bq1xO1ZLKbRCahGOluerjeSpSFCrwOSPTFRv4j-s-uiyk0Nh9vuxwizXwAggiXN1rRp3517iORh7z_s9hPNOVTYgh-DmM_lSDakHeyTIHjJzJ8MTY2MjczNDM0OHw3YjZlOA/473-avito3.xml?feed_id=2097",
+    "url": "https://api.macroserver.ru/estate/export/avito3/{feed_api_macroserver_ru_estate_export_avito3_e2osnmq_token}/473-avito3.xml?feed_id=2097",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -753,7 +753,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_avito_builder_",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/avito_builder/SnkgCc1bJi8iIW5l6j9gZAjxUruQPe_U96GX6Txlrl_MjSqR-4EiSKzzOCq01tRUioCNMryres3BG9GFk79lKE7oJ_kwNJWgk-m5d0vqMzHeCNnM2ESHgBwHqs6QCAC4zdq-3l18MTc2MzcyNjM2M3xiNmRiYw/473-avito_builder.xml?feed_id=8263",
+    "url": "https://api.macroserver.ru/estate/export/avito_builder/{feed_api_macroserver_ru_estate_export_avito_builder__token}/473-avito_builder.xml?feed_id=8263",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -841,7 +841,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_cian_kxfvofeek",
     "title": "Фид api.macroserver.ru — XML-экспорт (7 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/cian/kxfVofEEKcpGDXabkXdgvHOf9QOGIXRCV7OP6GMDbU4gLf39UNZ6TrGgAAjgW4e-S5OTkaN1qrAjFzQIIq2c4G_dAlXd5ejdhO7ri0o6_G-yIEGA_A8kFpCVLBsoEA0mIYZKm2V8MTc2NTg4MjAzMXw5MDYzZg/546-cian.xml?feed_id=8517",
+    "url": "https://api.macroserver.ru/estate/export/cian/{feed_api_macroserver_ru_estate_export_cian_kxfvofeek_token}/546-cian.xml?feed_id=8517",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -934,7 +934,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK40kXqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn59_pnj5wGMhVWnpp8p8MTY5NTk1Mjk0NXxmZmVlZA/566-domclickpro.xml?feed_id=3665",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_token}/566-domclickpro.xml?feed_id=3665",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "json_path",
@@ -954,7 +954,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_2",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK80k3qyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn5x3pnj3wGMhVW7pp8p8MTcyMDY4NTExNHxlOWNhMQ/464-domclickpro.xml?feed_id=5180",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_2_token}/464-domclickpro.xml?feed_id=5180",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1014,7 +1014,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_3",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK81lHqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn51_pnnwwGMhVW_pp8p8MTc2MDAwMzMzNXxiM2UzYg/473-domclickpro.xml?feed_id=7852",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_3_token}/473-domclickpro.xml?feed_id=7852",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1055,7 +1055,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_4",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK81lHqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn591pnjxwGMhVW_pp8p8MTczNzYzNzI1M3xjMmRjMw/473-domclickpro.xml?feed_id=6235",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_4_token}/473-domclickpro.xml?feed_id=6235",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1111,7 +1111,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_5",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK81lHqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn593pnjywGMhVW7pp8p8MTcwODUyODMzN3w2YjgyZg/473-domclickpro.xml?feed_id=4368",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_5_token}/473-domclickpro.xml?feed_id=4368",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1167,7 +1167,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_6",
     "title": "Фид api.macroserver.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK81lHqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn5x1pnnwwGMhVW_pp8p8MTc2MDM0MzAyOXwxMTRkYw/473-domclickpro.xml?feed_id=7869",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_6_token}/473-domclickpro.xml?feed_id=7869",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1210,7 +1210,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_7",
     "title": "Фид api.macroserver.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnK81lHqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn5xypnj0wGMhVWnpp8p8MTY4MTQ4MjcxNnw3NTlhNg/473-domclickpro.xml?feed_id=2987",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_7_token}/473-domclickpro.xml?feed_id=2987",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1254,7 +1254,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_8",
     "title": "Фид api.macroserver.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnKgwnnqyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn513pnj5wGMhVWnpp8p8MTY5MzU0NDIwN3w4YjdhMw/329-domclickpro.xml?feed_id=3506",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_8_token}/329-domclickpro.xml?feed_id=3506",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1308,7 +1308,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_domclickpro_fd_9",
     "title": "Фид api.macroserver.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/domclickpro/fDdTuAV7rwKU-w-qMrowc_o-yU_UtCjcnKgyl3qyeIF8ZxohDikFiGbOXXEcuAUqkwvmjhRpaNh4TvwcAS6M4tk1cSuKxoTDqAAQ_dTuTI_eqCH21X0Fn5xzpnj1wGMhVW7pp8p8MTcxNTczMzE4M3wzZWNmYg/300-domclickpro.xml?feed_id=4878",
+    "url": "https://api.macroserver.ru/estate/export/domclickpro/{feed_api_macroserver_ru_estate_export_domclickpro_fd_9_token}/300-domclickpro.xml?feed_id=4878",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1360,7 +1360,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi",
     "title": "Фид api.macroserver.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7q50aDXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dB5USIAZkZnW3GzJXh8MTY4NjI0NjUyM3xhZDcwNQ/260-yandex.xml?feed_id=3179",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_token}/260-yandex.xml?feed_id=3179",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1463,7 +1463,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_2",
     "title": "Фид api.macroserver.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7q50aDXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dBwUSMGZkZnW3azJXh8MTcyNzc4NDc4OHxlNjY0Ng/260-yandex.xml?feed_id=5564",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_2_token}/260-yandex.xml?feed_id=5564",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1485,7 +1485,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_3",
     "title": "Фид api.macroserver.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7q50aDXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dF3USIDZkZnW3azJXh8MTcxNTg2NDA0NnxjODJjOQ/260-yandex.xml?feed_id=4890",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_3_token}/260-yandex.xml?feed_id=4890",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1585,7 +1585,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_4",
     "title": "Фид api.macroserver.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7q9zbDXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dJ4USMGZkZnW3ezJXh8MTc2MTczMDU0MHwwMzQ2NA/314-yandex.xml?feed_id=8023",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_4_token}/314-yandex.xml?feed_id=8023",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1690,7 +1690,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_5",
     "title": "Фид api.macroserver.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7qRwajXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dJ0USMEZkZnW3ezJXh8MTc2NjY2ODkwOHxhMDRmMQ/822-yandex.xml?feed_id=8612",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_5_token}/822-yandex.xml?feed_id=8612",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1791,7 +1791,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_6",
     "title": "Фид api.macroserver.ru — фид Яндекса (1 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7qh1azXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dF5USMGZkZnW3azJXh8MTcyOTIzMzEwOHxkNGM2Ng/473-yandex.xml?feed_id=5690",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_6_token}/473-yandex.xml?feed_id=5690",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -1894,7 +1894,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_7",
     "title": "Фид api.macroserver.ru — фид Яндекса (6 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7ql1aTXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dF3USIEZkZnW3azJXh8MTcwODA4ODUzOHwwMWM1YQ/571-yandex.xml",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_7_token}/571-yandex.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -2905,7 +2905,7 @@
   {
     "key": "feed_evobuz_allio_agency_feeds_domclick_mar_st1_k2_k",
     "title": "Фид evobuz.allio.agency — XML-экспорт (2 объектов отчёта)",
-    "url": "https://evobuz.allio.agency/feeds/domclick_mar_st1_k2_k_3.xml",
+    "url": "https://evobuz.allio.agency/feeds/{feed_evobuz_allio_agency_feeds_domclick_mar_st1_k2_k_token}.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -3021,7 +3021,7 @@
   {
     "key": "feed_export_rkscrm_ru_api_export_to_yandex",
     "title": "Фид export.rkscrm.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://export.rkscrm.ru/api/Export/to/yandex?&token=c5c46565dd88ec11ab4700155d003b05&id=57db70b4-7a6e-ee11-b867-0050560149d3",
+    "url": "https://export.rkscrm.ru/api/Export/to/yandex?token={feed_export_rkscrm_ru_api_export_to_yandex_token}&id=57db70b4-7a6e-ee11-b867-0050560149d3",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -3117,7 +3117,7 @@
   {
     "key": "feed_export_rkscrm_ru_api_site_xml",
     "title": "Фид export.rkscrm.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://export.rkscrm.ru/api/site/xml?id=09173b6f-75a2-ef11-9a24-0050560149c2&token=c5c46565dd88ec11ab4700155d003b05",
+    "url": "https://export.rkscrm.ru/api/site/xml?id=09173b6f-75a2-ef11-9a24-0050560149c2&token={feed_export_rkscrm_ru_api_site_xml_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -3184,7 +3184,7 @@
   {
     "key": "feed_export_rkscrm_ru_api_site_xml_2",
     "title": "Фид export.rkscrm.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://export.rkscrm.ru/api/site/xml?id=8f3c7c6d-2a3a-f011-9a24-0050560149c2&token=c5c46565dd88ec11ab4700155d003b05",
+    "url": "https://export.rkscrm.ru/api/site/xml?id=8f3c7c6d-2a3a-f011-9a24-0050560149c2&token={feed_export_rkscrm_ru_api_site_xml_2_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -3252,7 +3252,7 @@
   {
     "key": "feed_export_rkscrm_ru_api_site_xml_3",
     "title": "Фид export.rkscrm.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://export.rkscrm.ru/api/site/xml?id=c8878b0d-9730-f011-9a24-0050560149c2&token=c5c46565dd88ec11ab4700155d003b05",
+    "url": "https://export.rkscrm.ru/api/site/xml?id=c8878b0d-9730-f011-9a24-0050560149c2&token={feed_export_rkscrm_ru_api_site_xml_3_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -3950,7 +3950,7 @@
   {
     "key": "feed_konsole_ru_upload_feeds_52_yandex_live_agents_x",
     "title": "Фид konsole.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://konsole.ru/upload/feeds/52_YANDEX_LIVE_AGENTS.xml",
+    "url": "https://konsole.ru/upload/feeds/{feed_konsole_ru_upload_feeds_52_yandex_live_agents_x_token}.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5521,7 +5521,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_rezidencii_arhit",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/rezidencii_arhitektorov/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_rezidencii_arhit_token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5616,7 +5616,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_bashkort",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_bashkortostan_dybl_yan/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_bashkort_token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5638,7 +5638,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_murmansk",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_murmansk_dybl_yan/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_murmansk_token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5660,7 +5660,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_nighniy_",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_nighniy_novg_dybl_yan/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_nighniy__token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5682,7 +5682,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_primorsk",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_primorsk_dybl_yan/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_primorsk_token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5704,7 +5704,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_spb_dubl",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (11 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_spb_dubl_yandex_all/yandex",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_spb_dubl_token}/yandex",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5726,7 +5726,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_zagorod_",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_zagorod_dybl_yan/yandexdom",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_zagorod__token}/yandexdom",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -5748,7 +5748,7 @@
   {
     "key": "feed_newfeed_6feeds_ru_feeds_static_samolet_zagorod__2",
     "title": "Фид newfeed.6feeds.ru — фид Яндекса (1 объектов отчёта)",
-    "url": "https://newfeed.6feeds.ru/feeds/static/samolet_zagorod_port_emm_dybl_yan/yandexdom",
+    "url": "https://newfeed.6feeds.ru/feeds/static/{feed_newfeed_6feeds_ru_feeds_static_samolet_zagorod__2_token}/yandexdom",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -6841,7 +6841,7 @@
   {
     "key": "feed_partner_unistroyrf_ru_sber_unistroyddomclickall",
     "title": "Фид partner.unistroyrf.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://partner.unistroyrf.ru/sber/unistroydDomClickAll_new.xml",
+    "url": "https://partner.unistroyrf.ru/sber/{feed_partner_unistroyrf_ru_sber_unistroyddomclickall_token}.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -6863,7 +6863,7 @@
   {
     "key": "feed_pb11460_profitbase_ru_export_profitbase_xml_7ff",
     "title": "Фид pb11460.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb11460.profitbase.ru/export/profitbase_xml/7ffd6150ac23d7872429b5d86b6e3163?scheme=https",
+    "url": "https://pb11460.profitbase.ru/export/profitbase_xml/{feed_pb11460_profitbase_ru_export_profitbase_xml_7ff_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -6955,7 +6955,7 @@
   {
     "key": "feed_pb12181_profitbase_ru_export_profitbase_xml_38d",
     "title": "Фид pb12181.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb12181.profitbase.ru/export/profitbase_xml/38d0336e3ad6dcf4e94a557f532b6291",
+    "url": "https://pb12181.profitbase.ru/export/profitbase_xml/{feed_pb12181_profitbase_ru_export_profitbase_xml_38d_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7049,7 +7049,7 @@
   {
     "key": "feed_pb13204_profitbase_ru_export_profitbase_xml_36b",
     "title": "Фид pb13204.profitbase.ru — XML-экспорт (12 объектов отчёта)",
-    "url": "https://pb13204.profitbase.ru/export/profitbase_xml/36b2dd3c10c7318ae0258aa0bedf80d5?scheme=https",
+    "url": "https://pb13204.profitbase.ru/export/profitbase_xml/{feed_pb13204_profitbase_ru_export_profitbase_xml_36b_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7126,7 +7126,7 @@
   {
     "key": "feed_pb14305_profitbase_ru_export_profitbase_xml_52f",
     "title": "Фид pb14305.profitbase.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://pb14305.profitbase.ru/export/profitbase_xml/52f42cd219fc05546722afd39c0a1666",
+    "url": "https://pb14305.profitbase.ru/export/profitbase_xml/{feed_pb14305_profitbase_ru_export_profitbase_xml_52f_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7214,7 +7214,7 @@
   {
     "key": "feed_pb14604_profitbase_ru_export_profitbase_xml_254",
     "title": "Фид pb14604.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb14604.profitbase.ru/export/profitbase_xml/2545757d44b6c04916b0e525e0085e4d?scheme=https",
+    "url": "https://pb14604.profitbase.ru/export/profitbase_xml/{feed_pb14604_profitbase_ru_export_profitbase_xml_254_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7307,7 +7307,7 @@
   {
     "key": "feed_pb14604_profitbase_ru_export_profitbase_xml_d97",
     "title": "Фид pb14604.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb14604.profitbase.ru/export/profitbase_xml/d9733e32160e27c62ef1207a7cd9c47b?scheme=https",
+    "url": "https://pb14604.profitbase.ru/export/profitbase_xml/{feed_pb14604_profitbase_ru_export_profitbase_xml_d97_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7403,7 +7403,7 @@
   {
     "key": "feed_pb15353_profitbase_ru_export_profitbase_xml_928",
     "title": "Фид pb15353.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb15353.profitbase.ru/export/profitbase_xml/928b94db14ad5f8f3806c504c6ceac28",
+    "url": "https://pb15353.profitbase.ru/export/profitbase_xml/{feed_pb15353_profitbase_ru_export_profitbase_xml_928_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7498,7 +7498,7 @@
   {
     "key": "feed_pb16162_profitbase_ru_export_yandex_f52734c13c1",
     "title": "Фид pb16162.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb16162.profitbase.ru/export/yandex/f52734c13c1004e0d296690d7e1a50f9?scheme=https",
+    "url": "https://pb16162.profitbase.ru/export/yandex/{feed_pb16162_profitbase_ru_export_yandex_f52734c13c1_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7589,7 +7589,7 @@
   {
     "key": "feed_pb16991_profitbase_ru_export_profitbase_xml_9a4",
     "title": "Фид pb16991.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb16991.profitbase.ru/export/profitbase_xml/9a4d1a5358830e8f9df34b9694535cd6",
+    "url": "https://pb16991.profitbase.ru/export/profitbase_xml/{feed_pb16991_profitbase_ru_export_profitbase_xml_9a4_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7682,7 +7682,7 @@
   {
     "key": "feed_pb17004_profitbase_ru_export_yandex_5aefb4ee025",
     "title": "Фид pb17004.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb17004.profitbase.ru/export/yandex/5aefb4ee0259642aa448cf75c0e1624a",
+    "url": "https://pb17004.profitbase.ru/export/yandex/{feed_pb17004_profitbase_ru_export_yandex_5aefb4ee025_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7779,7 +7779,7 @@
   {
     "key": "feed_pb17794_profitbase_ru_export_profitbase_xml_1d7",
     "title": "Фид pb17794.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb17794.profitbase.ru/export/profitbase_xml/1d7d80a445bb86539c4a9261fa694e4a?scheme=https",
+    "url": "https://pb17794.profitbase.ru/export/profitbase_xml/{feed_pb17794_profitbase_ru_export_profitbase_xml_1d7_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7879,7 +7879,7 @@
   {
     "key": "feed_pb19861_profitbase_ru_export_profitbase_xml_035",
     "title": "Фид pb19861.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb19861.profitbase.ru/export/profitbase_xml/0357a6ce4950cafa466a0d619db88e38",
+    "url": "https://pb19861.profitbase.ru/export/profitbase_xml/{feed_pb19861_profitbase_ru_export_profitbase_xml_035_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7969,7 +7969,7 @@
   {
     "key": "feed_pb19861_profitbase_ru_export_profitbase_xml_c21",
     "title": "Фид pb19861.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb19861.profitbase.ru/export/profitbase_xml/c21038668e4cc039132938bb4c1df930",
+    "url": "https://pb19861.profitbase.ru/export/profitbase_xml/{feed_pb19861_profitbase_ru_export_profitbase_xml_c21_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -7991,7 +7991,7 @@
   {
     "key": "feed_pb20032_profitbase_ru_export_profitbase_xml_267",
     "title": "Фид pb20032.profitbase.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://pb20032.profitbase.ru/export/profitbase_xml/267fd35768356e997cc2572605d64a72",
+    "url": "https://pb20032.profitbase.ru/export/profitbase_xml/{feed_pb20032_profitbase_ru_export_profitbase_xml_267_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8155,7 +8155,7 @@
   {
     "key": "feed_pb20202_profitbase_ru_export_profitbase_xml_880",
     "title": "Фид pb20202.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb20202.profitbase.ru/export/profitbase_xml/8803c0e16edade2ff0b1986626ae8e9b",
+    "url": "https://pb20202.profitbase.ru/export/profitbase_xml/{feed_pb20202_profitbase_ru_export_profitbase_xml_880_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8177,7 +8177,7 @@
   {
     "key": "feed_pb20220_profitbase_ru_export_profitbase_xml_4e8",
     "title": "Фид pb20220.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb20220.profitbase.ru/export/profitbase_xml/4e806344f3cbd5514807c004af5156c6",
+    "url": "https://pb20220.profitbase.ru/export/profitbase_xml/{feed_pb20220_profitbase_ru_export_profitbase_xml_4e8_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8274,7 +8274,7 @@
   {
     "key": "feed_pb20521_profitbase_ru_export_profitbase_xml_810",
     "title": "Фид pb20521.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb20521.profitbase.ru/export/profitbase_xml/810074b519a9aa3830f51d240df25ec5?scheme=https",
+    "url": "https://pb20521.profitbase.ru/export/profitbase_xml/{feed_pb20521_profitbase_ru_export_profitbase_xml_810_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8364,7 +8364,7 @@
   {
     "key": "feed_pb20521_profitbase_ru_export_profitbase_xml_b53",
     "title": "Фид pb20521.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb20521.profitbase.ru/export/profitbase_xml/b53e4cc60600cd80e644792ed89896fe?scheme=https",
+    "url": "https://pb20521.profitbase.ru/export/profitbase_xml/{feed_pb20521_profitbase_ru_export_profitbase_xml_b53_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8461,7 +8461,7 @@
   {
     "key": "feed_pb21225_profitbase_ru_export_profitbase_xml_822",
     "title": "Фид pb21225.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb21225.profitbase.ru/export/profitbase_xml/8220f699ec1854b5b5ea78d14ce26e00?scheme=https",
+    "url": "https://pb21225.profitbase.ru/export/profitbase_xml/{feed_pb21225_profitbase_ru_export_profitbase_xml_822_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8559,7 +8559,7 @@
   {
     "key": "feed_pb21280_profitbase_ru_export_profitbase_xml_15e",
     "title": "Фид pb21280.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb21280.profitbase.ru/export/profitbase_xml/15e9c8ee4ba4bdb56373af5e4c4aaaf8?scheme=https",
+    "url": "https://pb21280.profitbase.ru/export/profitbase_xml/{feed_pb21280_profitbase_ru_export_profitbase_xml_15e_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8581,7 +8581,7 @@
   {
     "key": "feed_pb2324_profitbase_ru_export_yandex_1932426b2557",
     "title": "Фид pb2324.profitbase.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://pb2324.profitbase.ru/export/yandex/1932426b2557bc2eb7c30948b7eeb792?scheme=",
+    "url": "https://pb2324.profitbase.ru/export/yandex/{feed_pb2324_profitbase_ru_export_yandex_1932426b2557_token}?scheme=",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8674,7 +8674,7 @@
   {
     "key": "feed_pb2324_profitbase_ru_export_yandex_1932426b2557_2",
     "title": "Фид pb2324.profitbase.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://pb2324.profitbase.ru/export/yandex/1932426b2557bc2eb7c30948b7eeb792?scheme=https",
+    "url": "https://pb2324.profitbase.ru/export/yandex/{feed_pb2324_profitbase_ru_export_yandex_1932426b2557_2_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8767,7 +8767,7 @@
   {
     "key": "feed_pb4122_profitbase_ru_export_yandex_81106f255dc0",
     "title": "Фид pb4122.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb4122.profitbase.ru/export/yandex/81106f255dc064a3f7dc018ff2f403b4?scheme=https",
+    "url": "https://pb4122.profitbase.ru/export/yandex/{feed_pb4122_profitbase_ru_export_yandex_81106f255dc0_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8855,7 +8855,7 @@
   {
     "key": "feed_pb4988_profitbase_ru_export_profitbase_xml_a277",
     "title": "Фид pb4988.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb4988.profitbase.ru/export/profitbase_xml/a2771f4d521c32707519c2533ac1820d",
+    "url": "https://pb4988.profitbase.ru/export/profitbase_xml/{feed_pb4988_profitbase_ru_export_profitbase_xml_a277_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -8954,7 +8954,7 @@
   {
     "key": "feed_pb4988_profitbase_ru_export_yandex_c84faba04b23",
     "title": "Фид pb4988.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb4988.profitbase.ru/export/yandex/c84faba04b23d3d4620f38aed07967a0",
+    "url": "https://pb4988.profitbase.ru/export/yandex/{feed_pb4988_profitbase_ru_export_yandex_c84faba04b23_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9046,7 +9046,7 @@
   {
     "key": "feed_pb4988_strana_profitbase_ru_export_profitbase_x",
     "title": "Фид pb4988.strana.profitbase.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://pb4988.strana.profitbase.ru/export/profitbase_xml/9e5e09e85accdeaa999c051b5971b2d3?scheme=https",
+    "url": "https://pb4988.strana.profitbase.ru/export/profitbase_xml/{feed_pb4988_strana_profitbase_ru_export_profitbase_x_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9145,7 +9145,7 @@
   {
     "key": "feed_pb5229_profitbase_ru_export_profitbase_xml_0fb9",
     "title": "Фид pb5229.profitbase.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/0fb9e33e1ebd6b462383f01cdf9c49a4",
+    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/{feed_pb5229_profitbase_ru_export_profitbase_xml_0fb9_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9224,7 +9224,7 @@
   {
     "key": "feed_pb5229_profitbase_ru_export_profitbase_xml_b46a",
     "title": "Фид pb5229.profitbase.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/b46aac8d4fbc95808bf11bc940791ddd",
+    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/{feed_pb5229_profitbase_ru_export_profitbase_xml_b46a_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9314,7 +9314,7 @@
   {
     "key": "feed_pb5229_profitbase_ru_export_profitbase_xml_db78",
     "title": "Фид pb5229.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/db78bbc255edf525d492de3e7596a9ce",
+    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/{feed_pb5229_profitbase_ru_export_profitbase_xml_db78_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9412,7 +9412,7 @@
   {
     "key": "feed_pb5229_profitbase_ru_export_profitbase_xml_e8bf",
     "title": "Фид pb5229.profitbase.ru — XML-экспорт (1 объектов отчёта)",
-    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/e8bfa49a0095dc86fdc45b9a7164ba82",
+    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/{feed_pb5229_profitbase_ru_export_profitbase_xml_e8bf_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9505,7 +9505,7 @@
   {
     "key": "feed_pb5229_profitbase_ru_export_profitbase_xml_ff5e",
     "title": "Фид pb5229.profitbase.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/ff5ee07ab141d42a0e181c106b65aa6e",
+    "url": "https://pb5229.profitbase.ru/export/profitbase_xml/{feed_pb5229_profitbase_ru_export_profitbase_xml_ff5e_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9595,7 +9595,7 @@
   {
     "key": "feed_pb5515_profitbase_ru_export_profitbase_xml_49c9",
     "title": "Фид pb5515.profitbase.ru — XML-экспорт (3 объектов отчёта)",
-    "url": "https://pb5515.profitbase.ru/export/profitbase_xml/49c99ae53fffa42a431d0f7e78afec78",
+    "url": "https://pb5515.profitbase.ru/export/profitbase_xml/{feed_pb5515_profitbase_ru_export_profitbase_xml_49c9_token}",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9673,7 +9673,7 @@
   {
     "key": "feed_pb5515_profitbase_ru_export_yandex_fab1f23129bc",
     "title": "Фид pb5515.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb5515.profitbase.ru/export/yandex/fab1f23129bc6f890803a62664196e69?scheme=https",
+    "url": "https://pb5515.profitbase.ru/export/yandex/{feed_pb5515_profitbase_ru_export_yandex_fab1f23129bc_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9767,7 +9767,7 @@
   {
     "key": "feed_pb8536_profitbase_ru_export_profitbase_xml_9ce9",
     "title": "Фид pb8536.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb8536.profitbase.ru/export/profitbase_xml/9ce9981c82eab471e04a0a0dd1dc4032?scheme=https",
+    "url": "https://pb8536.profitbase.ru/export/profitbase_xml/{feed_pb8536_profitbase_ru_export_profitbase_xml_9ce9_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9855,7 +9855,7 @@
   {
     "key": "feed_pb9408_profitbase_ru_export_profitbase_xml_8e87",
     "title": "Фид pb9408.profitbase.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://pb9408.profitbase.ru/export/profitbase_xml/8e87ab3dcca23bf464eeb9d6375a042f?scheme=https",
+    "url": "https://pb9408.profitbase.ru/export/profitbase_xml/{feed_pb9408_profitbase_ru_export_profitbase_xml_8e87_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -9947,7 +9947,7 @@
   {
     "key": "feed_pb9722_profitbase_ru_export_yandex_e9d34c16f0ab",
     "title": "Фид pb9722.profitbase.ru — фид Яндекса (2 объектов отчёта)",
-    "url": "https://pb9722.profitbase.ru/export/yandex/e9d34c16f0ab39a72ae3fab09d111ad0?scheme=https",
+    "url": "https://pb9722.profitbase.ru/export/yandex/{feed_pb9722_profitbase_ru_export_yandex_e9d34c16f0ab_token}?scheme=https",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -10652,7 +10652,7 @@
   {
     "key": "feed_rzv_ru_xml_cianhabitableallleningradcustom_1_xm",
     "title": "Фид rzv.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://rzv.ru/xml/CianHabitableAllLeningradCustom_1.XML",
+    "url": "https://rzv.ru/xml/{feed_rzv_ru_xml_cianhabitableallleningradcustom_1_xm_token}.XML",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "json_path",
@@ -10672,7 +10672,7 @@
   {
     "key": "feed_rzv_ru_xml_yandexhabitablevsevolozhsk_xml",
     "title": "Фид rzv.ru — фид Яндекса (4 объектов отчёта)",
-    "url": "https://rzv.ru/xml/YandexHabitableVsevolozhsk.XML",
+    "url": "https://rzv.ru/xml/{feed_rzv_ru_xml_yandexhabitablevsevolozhsk_xml_token}.XML",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "json_path",
@@ -11726,7 +11726,7 @@
   {
     "key": "feed_trest_group_ru_yandex_realty_feed_flat_5_commer",
     "title": "Фид trest-group.ru — фид Яндекса (6 объектов отчёта)",
-    "url": "https://trest-group.ru/yandex_realty_feed_flat_5_commerce_36.xml",
+    "url": "https://trest-group.ru/{feed_trest_group_ru_yandex_realty_feed_flat_5_commer_token}.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -12557,7 +12557,7 @@
   {
     "key": "feed_api_macroserver_ru_estate_export_yandex_oza5_wi_8",
     "title": "Фид api.macroserver.ru — фид Яндекса (3 объектов отчёта)",
-    "url": "https://api.macroserver.ru/estate/export/yandex/OzA5_WiGLTOJUuUfZsa-aAnYrqeYWBlO7qpzYTXLcTWdInddefntJn-Gx9oKQ2qDosqdi_K_c8t7HhEqgVzInjUi_sG_3P3HqxDZrIROtRuZqBKBbk-f9dJ0USMGZkZnW3GzJXh8MTY5ODIzMTkwMnwxZDQ0OQ/619-yandex.xml?feed_id=3840",
+    "url": "https://api.macroserver.ru/estate/export/yandex/{feed_api_macroserver_ru_estate_export_yandex_oza5_wi_8_token}/619-yandex.xml?feed_id=3840",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
@@ -12658,7 +12658,7 @@
   {
     "key": "feed_feeds_atrealt_ru_5f61010235970dcc77903d4b017446",
     "title": "Фид feeds.atrealt.ru — XML-экспорт (2 объектов отчёта)",
-    "url": "https://feeds.atrealt.ru/5f61010235970dcc77903d4b01744655/other/all.xml",
+    "url": "https://feeds.atrealt.ru/{feed_feeds_atrealt_ru_5f61010235970dcc77903d4b017446_token}/other/all.xml",
     "page_size_param": "",
     "page_number_param": "",
     "parse_strategy": "xml_tag",
