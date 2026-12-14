@@ -175,15 +175,28 @@ def _check_completeness(conn, issues, tables, specs, last_run):
                              advice="Запустите сбор — метрики запишутся сами."))
         return
 
+    # сверяем ОБЪЁМ ПРОГОНА с total того же источника. Квартиры — лишь
+    # один из источников, и прогон без них (`--only regulations`) обязан
+    # тоже получать оценку полноты, а не молчать.
     reported = last_run.get("region_total_reported")
-    collected = last_run.get("apartments_count")
+    collected = last_run.get("primary_count")
+    source = last_run.get("primary_source") or ""
+    if collected is None:
+        # строки истории, записанные до появления primary_*: там объём
+        # прогона совпадал с квартирами, другого источника не было
+        collected = last_run.get("apartments_count")
+        if collected is not None and not source:
+            source = "apartments"
+    label = f" источника «{source}»" if source else ""
+
     if reported and collected is not None:
         share = 100.0 * collected / reported
         if share < 80:
             issues.append(_issue(
                 CRITICAL, "полнота",
                 f"Собрано {collected} из {reported} записей ({share:.1f}%)",
-                f"Потеряно {reported - collected} записей главного источника.",
+                f"Потеряно {reported - collected} записей{label} — "
+                "главного источника прогона.",
                 number=reported - collected,
                 advice="Запустите: python -m redcat.collection.redcat_scraper --diagnose — "
                        "проверка покажет, на каком шаге теряются записи."))
@@ -191,18 +204,25 @@ def _check_completeness(conn, issues, tables, specs, last_run):
             issues.append(_issue(
                 WARNING, "полнота",
                 f"Собрано {collected} из {reported} ({share:.1f}%)",
-                "Небольшая недостача — обычно это записи, привязанные к "
-                "значениям вне справочника.",
+                f"Небольшая недостача{label} — обычно это записи, "
+                "привязанные к значениям вне справочника.",
                 number=reported - collected))
         else:
             issues.append(_issue(INFO, "полнота",
                                  f"Полнота сбора {share:.1f}%",
-                                 f"{collected} из {reported}"))
-    elif collected:
+                                 f"{collected} из {reported}{label}"))
+    elif collected is not None:
         issues.append(_issue(
             WARNING, "полнота", "Общее число записей от API неизвестно",
-            "Полноту сбора не с чем сверять — недостача останется незамеченной.",
+            f"Собрано {collected}{label}, но полноту не с чем сверять — "
+            "недостача останется незамеченной.",
             advice='Найдите total в ответе API и укажите его в "total_path".'))
+    else:
+        issues.append(_issue(
+            INFO, "полнота", "Объём прогона не записан",
+            "В истории нет ни главного источника, ни квартир — сверять "
+            "полноту нечем.",
+            advice="Запустите сбор заново: метрики объёма пишутся сами."))
 
     if last_run.get("incomplete"):
         issues.append(_issue(

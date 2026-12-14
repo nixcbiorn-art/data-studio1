@@ -1,299 +1,112 @@
-/* RedCat Studio — интерфейс.
-   Всё общение с сервером идёт на 127.0.0.1. Чтение — GET, сохранение личных
-   правок — POST на локальный сервер (пишет в файл на вашем диске).
-   В сторонний API приложение ходит только GET-ом. */
+/* RedCat Studio — приложение (app.js).
+   Хелперы, api, диалоги, скелетоны и темы — в ui.js; графики и таблицы —
+   в charts.js; мастер источника — в wizard.js. Здесь — состояние экранов,
+   хеш-роутинг и работа с API.
 
-const $ = (id) => document.getElementById(id);
+   Про безопасность трафика: в чужие API приложение ходит только GET
+   (это делает сервер, наружу PUT/POST/PATCH/DELETE блокируются guard-ом).
+   Правки, запуски, сохранение источников — POST на локальный сервер
+   (127.0.0.1): они пишут только в вашу копию данных на вашем диске. */
 
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'html') node.innerHTML = v;
-    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v);
-  }
-  for (const c of children.flat()) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c)));
-  }
-  return node;
-}
+/* ─────────────────────────── роутинг по хешу ────────────────────────────── */
 
-const NUM = new Intl.NumberFormat('ru-RU');
-const fmtNum = (v, digits = 0) => (v === null || v === undefined || v === '' || isNaN(v))
-  ? '—' : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(v);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const short = (v, n = 90) => {
-  const s = v === null || v === undefined ? '' : String(v);
-  return s.length > n ? s.slice(0, n) + '…' : s;
+const VIEWS = ['overview', 'data', 'search', 'sql', 'analytics', 'quality',
+  'completeness', 'checks', 'changes', 'edits', 'sources', 'wizard', 'scan',
+  'sources-scan', 'collect', 'external', 'map', 'plan', 'mail', 'settings',
+  'apilog', 'tools'];
+
+const VIEW_TITLES = {
+  overview: 'Обзор', data: 'Данные', search: 'Поиск', sql: 'SQL-консоль',
+  analytics: 'Графики и аналитика', quality: 'Качество данных',
+  completeness: 'Заполненность', checks: 'Сквозные проверки',
+  changes: 'Сравнение запусков', edits: 'Мои правки',
+  sources: 'Источники', wizard: 'Мастер источника', scan: 'Сканер сайтов',
+  'sources-scan': 'Сканер источников',
+  collect: 'Сбор', external: 'Внешние данные', map: 'Карта объектов',
+  plan: 'План задач', mail: 'Почта', settings: 'Настройки',
+  apilog: 'Журнал API', tools: 'Инструменты',
 };
 
-function toast(msg, isError = false) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.className = 'show' + (isError ? ' err' : '');
-  clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => { t.className = ''; }, isError ? 6000 : 2600);
-}
-
-const api = {
-  async get(route, params = {}) {
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && v !== '') qs.append(k, typeof v === 'object' ? JSON.stringify(v) : v);
-    }
-    const r = await fetch(`/api/${route}?${qs}`);
-    const data = await r.json();
-    if (data && data.error) throw new Error(data.error);
-    return data;
-  },
-  async post(route, body = {}) {
-    const r = await fetch(`/api/${route}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await r.json();
-    if (data && data.error) throw new Error(data.error);
-    return data;
-  },
+/* группа раздела — для «хлебных крошек» в шапке */
+const VIEW_GROUPS = {
+  overview: 'Данные', data: 'Данные', changes: 'Данные', search: 'Данные', sql: 'Данные',
+  sources: 'Источники', wizard: 'Источники', scan: 'Источники', collect: 'Источники',
+  'sources-scan': 'Источники',
+  external: 'Источники',
+  analytics: 'Анализ', map: 'Анализ',
+  quality: 'Качество', completeness: 'Качество', checks: 'Качество', edits: 'Качество',
+  plan: 'План и почта', mail: 'План и почта',
+  settings: 'Служебное', tools: 'Служебное', apilog: 'Служебное',
 };
 
-/* ───────────────────────── графики (инлайн SVG, без библиотек) ───────────── */
-function lineChart(title, labels, series, unit = '') {
-  const W = 520, H = 210, P = { l: 56, r: 12, t: 10, b: 26 };
-  const all = series.flatMap((s) => s.values).filter((v) => v !== null && !isNaN(v));
-  if (!all.length) return el('div', { class: 'empty tiny' }, 'нет данных');
-  let lo = Math.min(...all), hi = Math.max(...all);
-  if (lo === hi) { lo -= 1; hi += 1; }
-  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
-  const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, labels.length - 1);
-  const y = (v) => H - P.b - ((v - lo) / (hi - lo)) * (H - P.t - P.b);
-  const colors = ['#4f8cff', '#3ecf8e', '#f0b429', '#b98cff'];
-  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
-  for (let i = 0; i <= 4; i++) {
-    const v = lo + ((hi - lo) * i) / 4, yy = y(v);
-    svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}" stroke="#2c384e" stroke-width="1"/>`;
-    svg += `<text x="${P.l - 6}" y="${yy + 4}" fill="#8fa0ba" font-size="10" text-anchor="end">${fmtNum(v, Math.abs(hi) < 100 ? 1 : 0)}</text>`;
-  }
-  series.forEach((s, si) => {
-    const pts = s.values.map((v, i) => (v === null || isNaN(v) ? null : `${x(i)},${y(v)}`)).filter(Boolean);
-    if (pts.length) svg += `<polyline points="${pts.join(' ')}" fill="none" stroke="${colors[si % 4]}" stroke-width="2" stroke-linejoin="round"/>`;
-    s.values.forEach((v, i) => { if (v !== null && !isNaN(v)) svg += `<circle cx="${x(i)}" cy="${y(v)}" r="2.4" fill="${colors[si % 4]}"/>`; });
-  });
-  const step = Math.ceil(labels.length / 6);
-  labels.forEach((l, i) => {
-    if (i % step === 0 || i === labels.length - 1) {
-      svg += `<text x="${x(i)}" y="${H - 8}" fill="#8fa0ba" font-size="10" text-anchor="middle">${esc(l)}</text>`;
-    }
-  });
-  svg += '</svg>';
-  const box = el('div', {}, el('h3', {}, title), el('div', { html: svg }));
-  if (series.length > 1 || unit) {
-    box.appendChild(el('div', { class: 'legend' }, series.map((s, i) =>
-      el('span', { html: `<i style="background:${colors[i % 4]}"></i>${esc(s.name)}${unit ? ' , ' + unit : ''}` }))));
-  }
-  return box;
-}
+/* старые адреса и вкладки → новые маршруты, чтобы закладки не умерли */
+const VIEW_ALIASES = {
+  table: 'data', runs: 'collect', api: 'apilog', charts: 'analytics',
+  compare: 'changes', newsource: 'wizard', scraper: 'scan',
+};
 
-function barList(rows, maxLabel = 40) {
-  const max = Math.max(...rows.map((r) => Math.abs(r.value) || 0), 1);
-  return el('div', {}, rows.map((r) => el('div', { class: 'bar-row' },
-    el('div', { title: String(r.label) }, short(r.label, maxLabel) || '(пусто)'),
-    el('div', { class: 'bar-track' }, el('div', {
-      class: 'bar-fill' + (r.value < 0 ? ' neg' : ''),
-      style: `width:${Math.max(1, (Math.abs(r.value) / max) * 100)}%`,
-    })),
-    el('div', { class: 'bar-val' }, fmtNum(r.value, r.digits ?? 0)))));
-}
+const Router = {
+  applied: null,
 
-function boxPlot(rows, maxLabel = 40) {
-  const valid = rows.filter((r) => r.min !== null && r.min !== undefined
-    && r.max !== null && r.max !== undefined);
-  if (!valid.length) return el('div', { class: 'empty tiny' }, 'нет числовых данных для графика');
-  const lo0 = Math.min(...valid.map((r) => r.min));
-  const hi0 = Math.max(...valid.map((r) => r.max));
-  const span0 = hi0 - lo0 || 1;
-  const lo = lo0 - span0 * 0.03, hi = hi0 + span0 * 0.03;
-  const span = hi - lo;
-  const pct = (v) => Math.max(0, Math.min(100, ((v - lo) / span) * 100));
-  const box = el('div', { class: 'box-legend' },
-    el('span', {}, el('b', {}, '│─│'), ' мин…макс'),
-    el('span', {}, el('b', {}, '▮'), ' 25-й…75-й перцентиль (IQR)'),
-    el('span', {}, el('b', {}, '│'), ' медиана'));
-  const list = el('div', {}, rows.map((r) => {
-    if (r.min === null || r.min === undefined || r.max === null || r.max === undefined) {
-      return el('div', { class: 'box-row' },
-        el('div', { title: String(r.label) }, short(r.label, maxLabel) || '(пусто)'),
-        el('div', { class: 'box-track' }), el('div', { class: 'box-val muted' }, '—'));
-    }
-    const wl = pct(r.min), wr = pct(r.max);
-    const p25 = r.p25 ?? r.min, p75 = r.p75 ?? r.max;
-    const bl = pct(p25), br = pct(p75);
-    const med = pct(r.median ?? p25);
-    return el('div', { class: 'box-row' },
-      el('div', { title: String(r.label) }, short(r.label, maxLabel) || '(пусто)'),
-      el('div', { class: 'box-track' },
-        el('div', { class: 'box-whisker', style: `left:${wl}%;width:${Math.max(0, wr - wl)}%` }),
-        el('div', { class: 'box-body', style: `left:${bl}%;width:${Math.max(1, br - bl)}%` }),
-        el('div', { class: 'box-median', style: `left:${med}%` })),
-      el('div', { class: 'box-val' }, `медиана ${fmtNum(r.median, 2)}`));
-  }));
-  return el('div', {}, box, list);
-}
+  href(view, ...args) {
+    const parts = [view].concat(args.filter((a) => a !== undefined && a !== null && a !== ''))
+      .map((a) => encodeURIComponent(String(a)));
+    return '#/' + parts.join('/');
+  },
 
-function paretoChart(title, labels, values, cumulative) {
-  const W = 640, H = 260, P = { l: 54, r: 48, t: 14, b: 34 };
-  if (!labels.length) return el('div', { class: 'empty tiny' }, 'нет данных');
-  const maxV = Math.max(...values, 1);
-  const n = labels.length;
-  const plotW = W - P.l - P.r;
-  const x = (i) => P.l + (i + 0.5) * (plotW / n);
-  const bw = Math.max(2, (plotW / n) * 0.62);
-  const yV = (v) => H - P.b - (v / maxV) * (H - P.t - P.b);
-  const yC = (v) => H - P.b - (v / 100) * (H - P.t - P.b);
-  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
-  [0, 25, 50, 75, 100].forEach((p) => {
-    const yy = yC(p);
-    svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}" stroke="#2c384e" stroke-width="1"/>`;
-    svg += `<text x="${W - P.r + 6}" y="${yy + 4}" fill="#8fa0ba" font-size="10">${p}%</text>`;
-  });
-  const y80 = yC(80);
-  svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${y80}" y2="${y80}" stroke="#f0b429" stroke-width="1" stroke-dasharray="4 3"/>`;
-  values.forEach((v, i) => {
-    const bx = x(i) - bw / 2, by = yV(v);
-    svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - P.b - by).toFixed(1)}" fill="#4f8cff" fill-opacity="0.55" rx="2"/>`;
-  });
-  const pts = cumulative.map((v, i) => `${x(i).toFixed(1)},${yC(v).toFixed(1)}`).join(' ');
-  svg += `<polyline points="${pts}" fill="none" stroke="#f0b429" stroke-width="2"/>`;
-  cumulative.forEach((v, i) => { svg += `<circle cx="${x(i).toFixed(1)}" cy="${yC(v).toFixed(1)}" r="2.6" fill="#f0b429"/>`; });
-  const step = Math.max(1, Math.ceil(n / 8));
-  labels.forEach((l, i) => {
-    if (i % step === 0 || i === n - 1) {
-      svg += `<text x="${x(i).toFixed(1)}" y="${H - 10}" fill="#8fa0ba" font-size="10" text-anchor="middle">${esc(short(l, 10))}</text>`;
-    }
-  });
-  svg += '</svg>';
-  const box = el('div', {}, el('h3', {}, title), el('div', { html: svg }));
-  box.appendChild(el('div', { class: 'legend' },
-    el('span', { html: '<i style="background:#4f8cff"></i>значение по группе (левая ось)' }),
-    el('span', { html: '<i style="background:#f0b429"></i>накоплено, % (правая ось, пунктир — 80%)' })));
-  return box;
-}
-
-function heatTable(rowField, rows, cols, matrix) {
-  const vals = matrix.flat().filter((v) => v !== null && v !== undefined);
-  const lo = vals.length ? Math.min(...vals) : 0;
-  const hi = vals.length ? Math.max(...vals) : 1;
-  const span = hi - lo || 1;
-  const table = el('table', { class: 'heat' });
-  table.appendChild(el('thead', {}, el('tr', {},
-    el('th', {}, rowField), cols.map((c) => el('th', {}, short(String(c ?? '—'), 16))))));
-  const body = el('tbody');
-  rows.forEach((r, i) => {
-    const tr = el('tr', {}, el('td', { title: String(r) }, short(r, 30) || '(пусто)'));
-    cols.forEach((c, j) => {
-      const v = matrix[i][j];
-      let style = '', cls = 'heat-cell';
-      if (v === null || v === undefined) {
-        cls += ' empty-cell';
-      } else {
-        const t = (v - lo) / span;
-        style = `background:rgba(79,140,255,${(0.08 + t * 0.55).toFixed(2)})`;
-      }
-      tr.appendChild(el('td', { class: cls, style, title: v === null || v === undefined ? '' : String(v) },
-        v === null || v === undefined ? '—' : fmtNum(v, Number.isInteger(v) ? 0 : 2)));
+  parse() {
+    const raw = (location.hash || '').replace(/^#\/?/, '');
+    if (!raw) return { view: 'overview', parts: [] };
+    const segs = raw.split('/').map((s) => {
+      try { return decodeURIComponent(s); } catch (e) { return s; }
     });
-    body.appendChild(tr);
-  });
-  table.appendChild(body);
-  return el('div', { class: 'table-wrap' }, table);
-}
+    let view = segs.shift() || 'overview';
+    if (VIEW_ALIASES[view]) { segs.unshift(view); view = VIEW_ALIASES[view]; }
+    /* исторические адреса мастера внутри раздела источников */
+    if (view === 'sources' && ['wizard', 'new'].includes(segs[0])) {
+      return { view: 'wizard', parts: [] };
+    }
+    if (view === 'sources' && segs[0] === 'edit') {
+      return { view: 'wizard', parts: ['edit', segs[1] || ''] };
+    }
+    if (!VIEWS.includes(view)) return { view: 'overview', parts: [] };
+    return { view, parts: segs };
+  },
 
-function zStrip(items, threshold) {
-  if (!items.length) return el('div', { class: 'empty tiny' }, 'нет данных');
-  const W = 640, H = 100, P = { l: 24, r: 24, t: 16, b: 10 };
-  const zs = items.map((it) => (it.direction === 'выше' ? it.z : -it.z));
-  const maxAbs = Math.max(...zs.map(Math.abs), threshold * 1.15);
-  const x = (z) => P.l + ((z + maxAbs) / (2 * maxAbs)) * (W - P.l - P.r);
-  const midY = (H - P.t + P.b) / 2 + 6;
-  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
-  svg += `<line x1="${x(0).toFixed(1)}" x2="${x(0).toFixed(1)}" y1="${P.t}" y2="${H - P.b}" stroke="#2c384e"/>`;
-  [threshold, -threshold].forEach((t) => {
-    svg += `<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${P.t}" y2="${H - P.b}" stroke="#f0b429" stroke-width="1" stroke-dasharray="4 3"/>`;
-  });
-  items.forEach((it, i) => {
-    const z = it.direction === 'выше' ? it.z : -it.z;
-    const jitter = ((i % 7) - 3) * 7;
-    const color = it.direction === 'выше' ? '#ff5f6d' : '#4f8cff';
-    svg += `<circle cx="${x(z).toFixed(1)}" cy="${(midY + jitter).toFixed(1)}" r="3.6" fill="${color}" fill-opacity="0.78">`
-      + `<title>${esc(fmtNum(it.value, 2))} (z=${it.z}${it.group ? ', ' + esc(String(it.group)) : ''})</title></circle>`;
-  });
-  svg += `<text x="${P.l}" y="${H - 2}" fill="#8fa0ba" font-size="10">ниже медианы</text>`;
-  svg += `<text x="${W - P.r}" y="${H - 2}" fill="#8fa0ba" font-size="10" text-anchor="end">выше медианы</text>`;
-  svg += '</svg>';
-  return el('div', { class: 'zstrip-wrap' }, el('div', { html: svg }),
-    el('div', { class: 'zstrip-legend' },
-      el('span', { html: '<i style="background:#ff5f6d"></i>выше медианы' }),
-      el('span', { html: '<i style="background:#4f8cff"></i>ниже медианы' }),
-      el('span', {}, `пунктир — порог z=${threshold}`)));
-}
+  /* push=true — новая запись в истории (кнопка «Назад» работает);
+     push=false — заменяем URL без шума в истории (выбор таблицы, вкладки). */
+  set(view, ...args) {
+    const push = (typeof args[args.length - 1] === 'boolean') ? args.pop() : false;
+    const h = Router.href(view, ...args);
+    if (location.hash === h) { Router.applied = h; return; }
+    if (push) location.hash = h;
+    else { history.replaceState(null, '', h); Router.applied = h; }
+  },
 
-function scatterChart(title, points, xLabel, yLabel, line) {
-  const W = 540, H = 300, P = { l: 62, r: 14, t: 12, b: 38 };
-  if (!points.length) return el('div', { class: 'empty tiny' }, 'нет данных');
-  const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
-  let x0 = Math.min(...xs), x1 = Math.max(...xs);
-  let y0 = Math.min(...ys), y1 = Math.max(...ys);
-  if (x0 === x1) { x0 -= 1; x1 += 1; }
-  if (y0 === y1) { y0 -= 1; y1 += 1; }
-  const X = (v) => P.l + ((v - x0) / (x1 - x0)) * (W - P.l - P.r);
-  const Y = (v) => H - P.b - ((v - y0) / (y1 - y0)) * (H - P.t - P.b);
-  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
-  for (let i = 0; i <= 4; i++) {
-    const v = y0 + ((y1 - y0) * i) / 4, yy = Y(v);
-    svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}" stroke="#2c384e"/>`;
-    svg += `<text x="${P.l - 6}" y="${yy + 4}" fill="#8fa0ba" font-size="10" text-anchor="end">${fmtNum(v)}</text>`;
-  }
-  for (let i = 0; i <= 4; i++) {
-    const v = x0 + ((x1 - x0) * i) / 4;
-    svg += `<text x="${X(v)}" y="${H - 20}" fill="#8fa0ba" font-size="10" text-anchor="middle">${fmtNum(v)}</text>`;
-  }
-  points.forEach((p) => {
-    svg += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="2.6" fill="#4f8cff" fill-opacity="0.45"/>`;
-  });
-  if (line && line.slope !== null && line.slope !== undefined) {
-    const ya = line.slope * x0 + line.intercept, yb = line.slope * x1 + line.intercept;
-    svg += `<line x1="${X(x0)}" y1="${Y(Math.max(y0, Math.min(y1, ya)))}" x2="${X(x1)}" y2="${Y(Math.max(y0, Math.min(y1, yb)))}" stroke="#f0b429" stroke-width="2" stroke-dasharray="6 4"/>`;
-  }
-  svg += `<text x="${(W) / 2}" y="${H - 5}" fill="#8fa0ba" font-size="11" text-anchor="middle">${esc(xLabel)}</text>`;
-  svg += `<text x="12" y="${H / 2}" fill="#8fa0ba" font-size="11" text-anchor="middle" transform="rotate(-90 12 ${H / 2})">${esc(yLabel)}</text>`;
-  svg += '</svg>';
-  return el('div', {}, el('h3', {}, title), el('div', { html: svg }));
-}
+  go(view, ...args) {
+    const h = Router.href(view, ...args);
+    if (location.hash === h) { Router.applied = null; Router.apply(); return; }
+    location.hash = h;   // вызовет hashchange → apply()
+  },
 
-function renderTable(columns, rows, opts = {}) {
-  const table = el('table');
-  table.appendChild(el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))));
-  const body = el('tbody');
-  rows.forEach((row) => {
-    const tr = el('tr');
-    columns.forEach((c) => {
-      const v = row[c];
-      const isNum = typeof v === 'number';
-      tr.appendChild(el('td', { class: isNum ? 'num' : '', title: String(v ?? '') },
-        isNum ? fmtNum(v, Number.isInteger(v) ? 0 : 2) : short(v, opts.max || 90)));
-    });
-    if (opts.onClick) { tr.style.cursor = 'pointer'; tr.addEventListener('click', () => opts.onClick(row)); }
-    body.appendChild(tr);
-  });
-  table.appendChild(body);
-  return el('div', { class: 'table-wrap' }, table);
-}
+  apply() {
+    const raw = location.hash || '';
+    if (raw === Router.applied) return;
+    Router.applied = raw;
+    const { view, parts } = Router.parse();
+    App.show(view, parts);
+  },
+
+  /* глобальная кнопка «Обновить»: перезагрузить текущий раздел,
+     даже если URL не менялся */
+  reload() {
+    const { view, parts } = Router.parse();
+    return App.show(view, parts);
+  },
+};
 
 /* ───────────────────────────── приложение ────────────────────────────────── */
+
 const App = {
   meta: null,
   table: null,
@@ -308,16 +121,54 @@ const App = {
   pageSize: 100,
   lastResult: null,
   anTab: 'pivot',
+  anColumns: [],
+  changes: null,
   runTimer: null,
   runSince: 0,
   extTable: null,
   extColumns: [],
   crossCheck: null,
   csvUpload: { file: null },
+  _drawerPrev: null,
+  stream: { es: null, connected: false, lastId: 0, tries: 0 },
 
   async init() {
-    document.querySelectorAll('#nav a').forEach((a) =>
-      a.addEventListener('click', () => App.show(a.dataset.view)));
+    UI.applyTheme();
+    UI.onTheme((resolved) => {
+      App.renderThemeState();
+      App.frameTheme(resolved);
+    });
+
+    document.querySelectorAll('#nav a[data-view]').forEach((a) => {
+      a.addEventListener('click', () => {
+        Router.applied = null;
+        document.body.classList.remove('nav-open');
+        $('navToggle')?.setAttribute('aria-expanded', 'false');
+      });
+    });
+    window.addEventListener('hashchange', () => Router.apply());
+
+    const navToggle = $('navToggle');
+    if (navToggle) {
+      navToggle.addEventListener('click', () => {
+        const open = document.body.classList.toggle('nav-open');
+        navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+    }
+    const scrim = $('navScrim');
+    if (scrim) scrim.addEventListener('click', () => {
+      document.body.classList.remove('nav-open');
+      navToggle?.setAttribute('aria-expanded', 'false');
+    });
+
+    document.querySelectorAll('#themeButtons [data-theme-pref]').forEach((b) => {
+      b.addEventListener('click', () => {
+        UI.setTheme(b.dataset.themePref);
+        App.renderThemeState();
+        toast('Тема сохранена в этом браузере');
+      });
+    });
+
     $('sqlInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) App.runSql();
     });
@@ -326,36 +177,75 @@ const App = {
         document.querySelectorAll('#anTabs button').forEach((x) => x.classList.remove('active'));
         b.classList.add('active');
         App.anTab = b.dataset.an;
+        Router.set('analytics', App.anTab);
         App.renderAnPanel();
       }));
+
+    document.querySelectorAll('#mailTabs button[data-frame]').forEach((b) =>
+      b.addEventListener('click', () => App.openMail(b.dataset.frame)));
+
+    $('drawer').addEventListener('keydown', (e) => App.trapDrawer(e));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') App.closeDrawer(); });
+
     await App.loadMeta();
-    await App.loadOverview();
+    App.connectStream();
+    Router.applied = null;
+    Router.apply();
   },
 
-  show(view) {
-    document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === view));
-    $('view-' + view).classList.add('active');
+  async show(view, parts = []) {
+    if (!VIEWS.includes(view)) view = 'overview';
+    App.current = view;
+    document.querySelectorAll('.view').forEach((v) =>
+      v.classList.toggle('active', v.id === 'view-' + view));
+    document.querySelectorAll('#nav a[data-view]').forEach((a) => {
+      const on = a.dataset.view === view;
+      a.classList.toggle('active', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    const title = VIEW_TITLES[view] || 'RedCat Studio';
+    document.title = title + ' · RedCat Studio';
+    App.renderCrumbs(view, title);
+    const main = document.querySelector('main');
+    if (main) main.scrollTop = 0;
+
     const loaders = {
       overview: () => App.loadOverview(),
-      data: () => App.table ? null : App.switchTable(App.firstTable()),
-      search: () => App.initSearch(),
-      analytics: () => App.initAnalytics(),
-      quality: () => App.initQuality(),
-      completeness: () => App.initCompleteness(),
+      data: () => App.openData(parts[0]),
+      search: () => App.openSearch(parts[0]),
+      sql: () => App.initSql(),
+      analytics: () => App.openAnalytics(parts[0]),
+      quality: () => App.openQuality(parts[0]),
+      completeness: () => App.openCompleteness(parts[0]),
       checks: () => App.loadChecks(),
       changes: () => App.loadChanges(),
       edits: () => App.loadEdits(),
-      collect: () => App.initCollect(),
-      sources: () => App.loadSources(),
-      external: () => App.initExternal(),
-      sql: () => App.initSql(),
+      sources: () => App.openSources(parts),
+      wizard: () => App.openWizard(parts),
+      scan: () => Scan.route(parts),
+      'sources-scan': () => SourceScan.route(parts),
+      collect: () => App.openCollect(),
+      external: () => App.openExternal(parts[0]),
+      map: () => App.openMap(),
+      plan: () => App.openPlan(),
+      mail: () => App.openMail(parts[0]),
+      settings: () => App.openSettings(),
       apilog: () => App.loadApiLog(),
       tools: () => App.loadTools(),
-      tools: () => App.loadTools(),
     };
-    (loaders[view] || (() => {}))();
+    try { await (loaders[view] || (() => null))(); }
+    catch (e) { toast(String((e && e.message) || e), true); }
+  },
+
+  /* «Источники · Мастер источника» в шапке: видно, где ты, одним взглядом */
+  renderCrumbs(view, title) {
+    const box = $('crumbs');
+    if (!box) return;
+    const group = VIEW_GROUPS[view] || 'RedCat Studio';
+    box.replaceChildren(
+      el('span', { class: 'sep' }, group),
+      el('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
+      el('b', {}, title));
   },
 
   firstTable() {
@@ -363,48 +253,88 @@ const App = {
     return (t[0] || App.meta?.tables?.[0] || {}).name;
   },
 
+  /* ── мета ─────────────────────────────────────────────────────────────── */
   async loadMeta() {
     try {
-      App.meta = await api.get('meta');
-    } catch (e) { toast(e.message, true); return; }
-    const total = Object.values(App.meta.edit_counts || {}).reduce((a, b) => a + b, 0);
+      App.meta = await api.get('meta', {}, { timeout: 60000 });
+    } catch (e) {
+      App.meta = null;
+      throw e;
+    }
+    const m = App.meta;
+    const total = Object.values(asObj(m.edit_counts)).reduce((a, b) => a + b, 0);
     $('badgeEdits').textContent = total || '';
+    $('guardStats').textContent = m.guard
+      ? `наружу разрешено: ${asList(m.guard.allowed).join(', ')} · заблокировано попыток: ${m.guard.blocked}`
+      : '';
+
     const fill = (sel, extra, exclude = []) => {
       const node = $(sel);
       if (!node) return;
       const keep = node.value;
       node.innerHTML = '';
       if (extra) node.appendChild(el('option', { value: '' }, extra));
-      (App.meta.tables || [])
+      (m.tables || [])
         .filter((t) => !exclude.includes(t.name))
         .forEach((t) => node.appendChild(
           el('option', { value: t.name },
-            `${t.title || t.name} (${NUM.format(t.rows)})${t.external ? ' 📦' : ''}`)));
+            `${t.title || t.name} (${NUM.format(t.rows)})${t.external ? ' · внешний' : ''}`)));
       if (keep && !exclude.includes(keep)) node.value = keep;
     };
     fill('dataTable'); fill('anTable'); fill('qTable');
     fill('cTable', null, ['comparison_vs_previous']);
+
     const ss = $('searchSource');
     ss.innerHTML = '<option value="">везде</option>';
-    (App.meta.tables || []).forEach((t) =>
-      ss.appendChild(el('option', { value: t.name }, (t.title || t.name) + (t.external ? ' 📦' : ''))));
+    (m.tables || []).forEach((t) =>
+      ss.appendChild(el('option', { value: t.name }, (t.title || t.name) + (t.external ? ' · внешний' : ''))));
+
     const ro = $('runOnly');
     ro.innerHTML = '';
-    (App.meta.sources || []).forEach((s) => ro.appendChild(
+    (m.sources || []).forEach((s) => ro.appendChild(
       el('option', { value: s.key },
-        `${s.title || s.key}${s.split ? ' ⧉' : ''}${s.browser ? ' 🌐' : ''}${s.external ? ' [внешний]' : ''}`)));
+        `${s.title || s.key}${s.split ? ' · по группам' : ''}${s.browser ? ' · браузер' : ''}${s.external ? ' · внешний' : ''}`)));
+    if (!(m.sources || []).length) {
+      // пустой список — это либо «источников нет», либо «каталог не
+      // разобран»; второе пользователь обязан видеть прямо в селекте
+      ro.appendChild(el('option', { value: '', disabled: true },
+        m.sources_error
+          ? 'источники не загрузились: ' + String(m.sources_error).slice(0, 70)
+          : 'источников пока нет'));
+    }
   },
 
+  /* ── обзор ────────────────────────────────────────────────────────────── */
   async loadOverview() {
-    await App.loadMeta();
+    const box = $('view-overview');
+    try { await App.loadMeta(); }
+    catch (e) {
+      box.querySelector('#kpis').replaceChildren(UI.errorBox(e, () => App.loadOverview()));
+      return;
+    }
     const m = App.meta;
-    if (!m) return;
+    let runsBroken = m.runs_reason ? String(m.runs_reason) : '';
     $('overviewHint').textContent = m.data_ok
-      ? `${m.tables.length} табл. · ${m.runs} запусков в истории`
+      ? `${(m.tables || []).length} табл. · `
+        + (runsBroken
+            ? `историю запусков не удалось прочитать (${runsBroken.slice(0, 60)})`
+            : `${m.runs} запусков в истории`)
       : 'данные ещё не собраны';
 
     let runs = [];
-    try { runs = (await api.get('runs')).runs || []; } catch (e) { /* пусто */ }
+    try {
+      const rr = await api.get('runs');
+      runs = asList(rr.runs);
+      if (rr.reason) {
+        runsBroken = String(rr.reason);
+        $('overviewHint').textContent = `${(m.tables || []).length} табл. · `
+          + `историю запусков не удалось прочитать (${runsBroken.slice(0, 60)})`;
+      }
+    } catch (e) {
+      runs = [];
+      $('overviewHint').textContent = `${(m.tables || []).length} табл. · `
+        + 'историю запусков не удалось получить (запрос не отвечал)';
+    }
     const last = runs[runs.length - 1] || {};
     const prev = runs[runs.length - 2] || {};
     const delta = (field) => {
@@ -420,7 +350,7 @@ const App = {
           : el('div', { class: 'delta ' + (d > 0 ? 'up' : d < 0 ? 'down' : 'flat') },
             `${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${Math.abs(d).toFixed(1)}% к прошлому`));
     };
-    const rowsTotal = m.tables.reduce((a, t) => a + t.rows, 0);
+    const rowsTotal = (m.tables || []).reduce((a, t) => a + (t.rows || 0), 0);
     $('kpis').replaceChildren(
       kpi('Всего записей', rowsTotal),
       kpi('Главный источник', last.apartments_count ?? rowsTotal, 'apartments_count'),
@@ -429,9 +359,15 @@ const App = {
       kpi('Моих правок', (m.studio || {}).edits || 0),
       kpi('Избранное', (m.studio || {}).starred || 0));
 
+    App.renderAttention(runs, last);
+    // Полоску здоровья не ждём: она читает четыре базы, и из-за этого
+    // KPI не должны становиться в очередь.
+    App.loadHealth();
+
     const charts = $('overviewCharts');
-    charts.replaceChildren();
+    charts.replaceChildren(UI.skeleton('chart', 2));
     if (runs.length > 1) {
+      charts.replaceChildren();
       const labels = runs.map((r) => (r.started_at || '').slice(5, 10));
       const add = (title, fields, names, unit) => {
         const series = fields.map((f, i) => ({ name: names[i], values: runs.map((r) => r[f] ?? null) }))
@@ -445,53 +381,187 @@ const App = {
       add('Полнота сбора, %', ['coverage_pct'], ['полнота']);
       add('Длительность, сек', ['duration_sec'], ['секунд']);
     } else {
-      charts.appendChild(el('div', { class: 'card empty' },
-        el('span', { class: 'big' }, '📈'),
-        'История появится после второго запуска сбора — тогда будет с чем сравнивать.'));
+      charts.replaceChildren(el('div', { class: 'card' }, UI.empty({
+        icon: '📈',
+        text: 'История появится после второго запуска сбора — тогда будет с чем сравнивать.',
+        actionLabel: 'Перейти к запускам',
+        onAction: () => Router.go('collect'),
+      })));
     }
 
-    $('tableList').replaceChildren(...(m.tables.length ? m.tables.map((t) =>
+    $('tableList').replaceChildren(...((m.tables || []).length ? m.tables.map((t) =>
       el('div', { class: 'bar-row' },
         el('div', {}, el('b', {}, t.title || t.name),
           t.external ? el('span', { class: 'pill info', style: 'margin-left:6px' }, 'внешний') : null,
           el('span', { class: 'muted tiny' }, ` · ${t.columns} колонок`)),
         el('div', { class: 'bar-track' }, el('div', {
           class: 'bar-fill',
-          style: `width:${Math.max(2, (t.rows / Math.max(...m.tables.map((x) => x.rows), 1)) * 100)}%`,
+          style: `width:${Math.max(2, (t.rows / Math.max(...m.tables.map((x) => x.rows || 0), 1)) * 100)}%`,
         })),
         el('div', { class: 'row tight' },
           el('span', { class: 'bar-val' }, NUM.format(t.rows)),
           el('button', {
-            class: 'sm',
-            onclick: () => {
-              if (t.external) { App.show('external'); App.switchExternal(t.name); }
-              else { App.show('data'); App.switchTable(t.name); }
-            },
+            class: 'sm', type: 'button',
+            onclick: () => Router.go(t.external ? 'external' : 'data', t.name),
           }, 'Открыть'))))
-      : [el('div', { class: 'empty' }, el('span', { class: 'big' }, '🗂️'),
-        'Данных пока нет. Запустите сбор или создайте демо-набор: python demo_data.py')]));
+      : [UI.empty({
+        icon: '🗂️',
+        text: 'Данных пока нет. Запустите сбор или создайте демо-набор: python demo_data.py',
+        actionLabel: 'К запускам', onAction: () => Router.go('collect'),
+      })]));
 
-    try {
+    await UI.load($('fileList'), async () => {
       const files = (await api.get('files')).items || [];
-      $('fileList').replaceChildren(...files.slice(0, 14).map((f) => el('div', { class: 'row tight' },
+      if (!files.length) return UI.empty({ icon: '📄', text: 'Файлов выгрузок пока нет.' });
+      return files.slice(0, 14).map((f) => el('div', { class: 'row tight' },
         el('span', { class: 'mono' }, f.name),
-        el('span', { class: 'muted' }, `${(f.size / 1024).toFixed(0)} КБ · ${f.modified.replace('T', ' ')}`))));
-    } catch (e) { /* ничего */ }
+        el('span', { class: 'muted' }, `${(f.size / 1024).toFixed(0)} КБ · ${fmtTime(f.modified)}`)));
+    }, { kind: 'rows', rows: 3 });
+  },
+
+  /* ── что сейчас не читается ─────────────────────────────────────────────
+     /api/health уже собирает проблемы в одном месте (журнал сбоев чтения,
+     воркер ленты, файлы баз, последний запуск). Полоска показывает их на
+     обзоре, потому что молчаливый зелёный индикатор хуже красного текста:
+     «всё чисто» без перечня проверок отличается от «мы ничего не
+     проверяли» только словами — поэтому слова выводятся всегда. */
+  async loadHealth() {
+    const box = $('healthStrip');
+    if (!box) return;
+    const pill = (kind, text) => el('span', { class: `pill ${kind}` }, text);
+    const line = (text, cls) => el('div', { class: `tiny ${cls || 'muted'}` }, String(text));
+    let h;
+    try {
+      h = await api.get('health');
+    } catch (e) {
+      box.replaceChildren(el('div', { class: 'card' },
+        pill('crit', 'здоровье студии не проверено'),
+        line('ответ /api/health не получен: '
+          + String((e && e.message) || e).slice(0, 120))));
+      return;
+    }
+    const problems = asList(h.problems);
+    const notes = asList(h.notes);
+    const checked = asList(h.checked);
+    const kids = [];
+    if (problems.length) {
+      kids.push(pill('crit', `не читается или упало: ${problems.length}`));
+      problems.forEach((p) => kids.push(line('• ' + p, 'health-bad')));
+    } else if (checked.length) {
+      kids.push(pill('ok', 'читается всё'));
+      kids.push(line(`проверено (${checked.length}): ${checked.join(' · ')}`));
+    } else {
+      kids.push(pill('warn', 'проверок не было'));
+      kids.push(line('отчёт пришёл пустым — смотреть нечего не стали'));
+    }
+    if (notes.length) {
+      kids.push(el('div', { class: 'tiny muted', style: 'margin-top:6px' },
+        'не сбои, а состояние:'));
+      notes.forEach((n) => kids.push(line('— ' + n)));
+    }
+    const blocked = (h.guard || {}).blocked;
+    if (blocked) kids.push(line(`⛔ guard заблокировал записей наружу: ${blocked}`));
+    box.replaceChildren(el('div', { class: 'card' }, ...kids));
+  },
+
+  /* ссылки на то, что требует внимания */
+  renderAttention(runs, last) {
+    const box = $('attentionBox');
+    if (!box) return;
+    box.replaceChildren(UI.skeleton('rows', 2));
+    (async () => {
+      const items = [];
+      let checks = null;
+      try { checks = await api.get('crosschecks', {}, { timeout: 60000 }); } catch (e) { checks = null; }
+      if (checks && checks.counts) {
+        if (checks.counts.critical) items.push(['crit', `${checks.counts.critical} критичных проверок`,
+          Router.href('checks'), 'Сквозные проверки']);
+        else if (checks.counts.warning) items.push(['warn', `${checks.counts.warning} замечаний в проверках`,
+          Router.href('checks'), 'Сквозные проверки']);
+      }
+      const bad = runs.filter((r) => r.exit_code).slice(-1)[0];
+      if (bad) items.push(['crit', `Последний сбор завершился с кодом ${bad.exit_code} (${fmtTime(bad.started_at)})`,
+        Router.href('collect'), 'Журнал запуска']);
+      const cov = last.coverage_pct;
+      if (cov != null && cov < 90) items.push(['warn', `Полнота последнего сбора ${fmtNum(cov, 1)}%`,
+        Router.href('collect'), 'Запуски']);
+      const edits = Object.values(asObj(App.meta && App.meta.edit_counts)).reduce((a, b) => a + b, 0);
+      if (edits) items.push(['info', `Ваших правок поверх данных: ${NUM.format(edits)}`,
+        Router.href('edits'), 'Мои правки']);
+      if (!(App.meta && (App.meta.tables || []).length)) {
+        items.push(['info', 'Данных ещё нет — создайте источник и запустите сбор',
+          Router.href('sources'), 'Источники']);
+      }
+      if (!items.length) {
+        box.replaceChildren(el('div', { class: 'card' },
+          el('div', { class: 'row tight' }, el('span', { class: 'pill ok' }, 'всё ровно'),
+            el('span', { class: 'muted tiny' }, 'Отдельного внимания сейчас не требуется.'))));
+        return;
+      }
+      box.replaceChildren(el('div', { class: 'card' },
+        el('h3', {}, 'Требует внимания'),
+        ...items.map(([tone, text, href, label]) => el('div', { class: 'row tight', style: 'padding:4px 0' },
+          el('span', { class: 'pill ' + tone }, tone === 'crit' ? 'важно' : tone === 'warn' ? 'внимание' : 'справочно'),
+          el('span', {}, text),
+          el('div', { class: 'spacer' }),
+          el('a', { class: 'sm', href }, label + ' →')))));
+    })().catch(() => box.replaceChildren(UI.errorBox(new Error('Не удалось посчитать внимание'),
+      () => App.renderAttention(runs, last))));
+  },
+
+  /* ── данные: таблица ──────────────────────────────────────────────────── */
+  async openData(arg) {
+    const names = (App.meta?.tables || []).map((t) => t.name);
+    const want = arg && names.includes(arg) ? arg : (App.table || App.firstTable());
+    if (!want) { App.renderNoData(); return; }
+    if (App.table !== want) await App.switchTable(want);
+    Router.set('data', App.table);
+  },
+
+  /* «Данных ещё нет» обязан быть назван: раньше экран «Данные» на чистой
+     сборке возвращался молча, и человек видел пустой лист с тулбаром —
+     неотличимо от «база есть, но в ней 0 строк» и от «таблица не выбрана». */
+  renderNoData() {
+    const holder = $('dataTableWrap');
+    if (!holder) return;
+    const old = $('noDataNotice');
+    if (old) old.remove();
+    const box = el('div', { class: 'card', id: 'noDataNotice' },
+      el('h3', {}, 'Данных ещё нет'),
+      el('p', { class: 'muted' },
+        'В этой папке нет собранной базы, поэтому таблицу не выбрать: выбирать '
+        + 'нечего. Это не поломка — сбор ещё не запускался.'),
+      el('div', { class: 'row tight' },
+        el('a', { class: 'primary sm', href: Router.href('collect') },
+          'Перейти к сбору'),
+        el('a', { class: 'sm', href: Router.href('sources') }, 'Источники'),
+        el('span', { class: 'muted tiny' },
+          'или демо-набор: python -m redcat.tools.demo_data')));
+    holder.replaceChildren(box);
+  },
+
+  clearNoData() {
+    const notice = $('noDataNotice');
+    if (notice) notice.remove();
+    const table = $('dataTableEl');
+    if (table) table.hidden = false;
   },
 
   async switchTable(name) {
     if (!name) return;
+    App.clearNoData();
     App.table = name;
     $('dataTable').value = name;
     App.filters = []; App.sort = null; App.page = 1; App.visible = null;
-    const info = await api.get('columns', { table: name });
+    const info = await api.get('columns', { table: name }, { timeout: 60000 });
     App.columns = info.columns;
     App.idField = info.id_field;
     App.nameField = info.name_field;
     const ff = $('facetField');
     ff.innerHTML = '';
     App.columns.forEach((c) => ff.appendChild(el('option', { value: c.name }, c.label || c.name)));
-    ff.value = App.columns.find((c) => /name|развитие|status|type|developer|назв/i.test(c.name))?.name || App.columns[0].name;
+    ff.value = App.columns.find((c) => /name|развитие|status|type|developer|назв/i.test(c.name))?.name
+      || (App.columns[0] || {}).name;
     App.renderFilters();
     await App.loadViews();
     await App.reload();
@@ -510,19 +580,26 @@ const App = {
 
   async reload() {
     if (!App.table) return;
-    try {
-      const res = await api.get('query', { table: App.table, q: App.query() });
+    /* Контейнер — обёртка таблицы, а не её родитель «на момент вызова»:
+       UI.load сначала кладёт в контейнер скелетон, то есть стирает саму
+       <table id="dataTableEl">. Прежний код брал $('dataTableEl').parentNode и
+       после первой же отрисовки терял таблицу: renderGrid спотыкался о null и
+       экран «Данные» показывал err-box вместо сетки. Теперь сетка строится
+       загрузчиком и возвращается как узел — как на всех остальных экранах. */
+    const wrap = $('dataTableWrap');
+    if (!wrap) return;
+    await UI.load(wrap, async () => {
+      const res = await api.get('query', { table: App.table, q: App.query() }, { timeout: 60000 });
       App.lastResult = res;
-      App.renderGrid(res);
-      $('dataCount').textContent =
-        `${NUM.format(res.total)} строк${App.filters.length ? ' (отфильтровано)' : ''}`;
-    } catch (e) { toast(e.message, true); }
+      $('dataCount').textContent = `${NUM.format(res.total)} строк${App.filters.length ? ' (отфильтровано)' : ''}`;
+      return App.buildGrid(res);
+    }, { kind: 'table', rows: 8 }).catch(() => null);
   },
 
-  renderGrid(res) {
+  buildGrid(res) {
     const cols = App.visible || res.columns;
-    const thead = $('dataTableEl').querySelector('thead');
-    const tbody = $('dataTableEl').querySelector('tbody');
+    const thead = el('thead');
+    const tbody = el('tbody');
     const labelOf = (name) => {
       const info = (App.columns || []).find((x) => x.name === name);
       return (info && info.label) || name;
@@ -530,21 +607,31 @@ const App = {
 
     thead.replaceChildren(el('tr', {},
       el('th', { style: 'width:78px' }, '·'),
-      cols.map((c) => el('th', {
-        title: `клик — сортировка (${c})`,
-        onclick: () => { App.desc = App.sort === c ? !App.desc : false; App.sort = c; App.page = 1; App.reload(); },
-      }, labelOf(c), App.sort === c ? el('span', { class: 'sort' }, App.desc ? '▼' : '▲') : null))));
+      cols.map((c) => {
+        const th = el('th', { title: `Колонка ${c}` });
+        if (App.sort === c) th.setAttribute('aria-sort', App.desc ? 'descending' : 'ascending');
+        th.appendChild(el('button', {
+          type: 'button', class: 'th-sort',
+          onclick: () => { App.desc = App.sort === c ? !App.desc : false; App.sort = c; App.page = 1; App.reload(); },
+        }, labelOf(c), el('span', { class: 'sort' + (App.sort === c ? ' on' : ' idle'), 'aria-hidden': 'true' },
+          App.sort === c ? (App.desc ? '▼' : '▲') : '↕')));
+        return th;
+      })));
 
-    tbody.replaceChildren(...res.rows.map((row) => {
+    tbody.replaceChildren(...(res.rows || []).map((row) => {
       const rid = row[res.id_field];
       const tr = el('tr', { class: row._hidden ? 'hidden-row' : '' });
       tr.appendChild(el('td', {}, el('div', { class: 'rowact' },
         el('button', {
-          class: row._star ? 'star-on' : '', title: 'в избранное',
+          class: row._star ? 'star-on' : '', type: 'button',
+          title: row._star ? 'убрать из избранного' : 'в избранное',
+          'aria-label': row._star ? 'убрать из избранного' : 'в избранное',
           onclick: () => App.flag(rid, 'star', !row._star),
         }, row._star ? '★' : '☆'),
-        el('button', { title: 'скрыть из выдачи', onclick: () => App.flag(rid, 'hidden', !row._hidden) }, '🚫'),
-        el('button', { title: 'карточка записи', onclick: () => App.openRecord(rid) }, '⋯'))));
+        el('button', { type: 'button', title: 'скрыть из выдачи', 'aria-label': 'скрыть запись из выдачи',
+          onclick: () => App.flag(rid, 'hidden', !row._hidden) }, '🚫'),
+        el('button', { type: 'button', title: 'карточка записи', 'aria-label': 'открыть карточку записи',
+          onclick: () => App.openRecord(rid) }, '⋯'))));
       cols.forEach((c) => {
         const v = row[c];
         const edited = (row._edited || []).includes(c);
@@ -560,20 +647,23 @@ const App = {
 
     const pager = $('dataPager');
     pager.replaceChildren(
-      el('button', { class: 'sm', disabled: res.page <= 1, onclick: () => { App.page = 1; App.reload(); } }, '«'),
-      el('button', { class: 'sm', disabled: res.page <= 1, onclick: () => { App.page--; App.reload(); } }, '‹ назад'),
+      el('button', { class: 'sm', type: 'button', disabled: res.page <= 1, onclick: () => { App.page = 1; App.reload(); } }, '«'),
+      el('button', { class: 'sm', type: 'button', disabled: res.page <= 1, onclick: () => { App.page--; App.reload(); } }, '‹ назад'),
       el('span', {}, `стр. ${res.page} из ${res.pages}`),
-      el('button', { class: 'sm', disabled: res.page >= res.pages, onclick: () => { App.page++; App.reload(); } }, 'вперёд ›'),
-      el('button', { class: 'sm', disabled: res.page >= res.pages, onclick: () => { App.page = res.pages; App.reload(); } }, '»'),
+      el('button', { class: 'sm', type: 'button', disabled: res.page >= res.pages, onclick: () => { App.page++; App.reload(); } }, 'вперёд ›'),
+      el('button', { class: 'sm', type: 'button', disabled: res.page >= res.pages, onclick: () => { App.page = res.pages; App.reload(); } }, '»'),
       el('span', { class: 'muted' }, 'на странице:'),
       el('select', {
+        'aria-label': 'строк на странице',
         onchange: (e) => { App.pageSize = +e.target.value; App.page = 1; App.reload(); },
       }, [50, 100, 250, 500].map((n) => el('option', { value: n, selected: n === App.pageSize ? '' : null }, n))));
+
+    return el('table', { id: 'dataTableEl' }, thead, tbody);
   },
 
   editCell(td, rid, field, oldValue) {
     if (td.querySelector('input')) return;
-    const input = el('input', { class: 'cell-input', value: oldValue ?? '' });
+    const input = el('input', { class: 'cell-input', value: oldValue ?? '', 'aria-label': `Правка поля ${field}` });
     td.replaceChildren(input);
     input.focus(); input.select();
     let done = false;
@@ -604,13 +694,16 @@ const App = {
 
   toggleFilters() {
     const p = $('filterPanel');
-    p.style.display = p.style.display === 'none' ? 'block' : 'none';
+    const open = p.style.display === 'none' || !p.style.display;
+    p.style.display = open ? 'block' : 'none';
+    $('toggleFiltersBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
   },
 
   addFilter(preset) {
-    App.filters.push(preset || { field: App.columns[0]?.name, op: 'contains', value: '' });
+    App.filters.push(preset || { field: (App.columns[0] || {}).name, op: 'contains', value: '' });
     App.renderFilters();
     $('filterPanel').style.display = 'block';
+    $('toggleFiltersBtn').setAttribute('aria-expanded', 'true');
   },
 
   clearFilters() { App.filters = []; App.renderFilters(); App.page = 1; App.reload(); },
@@ -622,53 +715,60 @@ const App = {
       starts: 'начинается с', ends: 'заканчивается', empty: 'пусто',
       notempty: 'не пусто', in: 'один из (через ;)', regex: 'рег. выражение',
     };
+    if (!App.columns.length) {
+      $('filterRows').replaceChildren(el('div', { class: 'tiny muted' }, 'Колонки ещё не загружены.'));
+      return;
+    }
     $('filterRows').replaceChildren(...App.filters.map((f, i) => el('div', { class: 'filter-row' },
-      el('select', { onchange: (e) => { f.field = e.target.value; } },
+      el('select', { 'aria-label': 'поле', onchange: (e) => { f.field = e.target.value; } },
         App.columns.map((c) => el('option', { value: c.name, selected: c.name === f.field ? '' : null }, c.label || c.name))),
-      el('select', { onchange: (e) => { f.op = e.target.value; App.renderFilters(); } },
+      el('select', { 'aria-label': 'условие', onchange: (e) => { f.op = e.target.value; App.renderFilters(); } },
         Object.entries(OPS).map(([k, v]) => el('option', { value: k, selected: k === f.op ? '' : null }, v))),
       ['empty', 'notempty'].includes(f.op) ? el('span', { class: 'muted tiny' }, '—')
         : f.op === 'between'
           ? el('div', { class: 'row tight' },
-            el('input', { value: f.values?.[0] ?? '', placeholder: 'от', style: 'width:48%', onchange: (e) => { f.values = [e.target.value, f.values?.[1] ?? '']; } }),
-            el('input', { value: f.values?.[1] ?? '', placeholder: 'до', style: 'width:48%', onchange: (e) => { f.values = [f.values?.[0] ?? '', e.target.value]; } }))
+            el('input', { value: f.values?.[0] ?? '', placeholder: 'от', 'aria-label': 'от', style: 'width:48%', onchange: (e) => { f.values = [e.target.value, f.values?.[1] ?? '']; } }),
+            el('input', { value: f.values?.[1] ?? '', placeholder: 'до', 'aria-label': 'до', style: 'width:48%', onchange: (e) => { f.values = [f.values?.[0] ?? '', e.target.value]; } }))
           : el('input', {
-            value: f.value ?? '', placeholder: 'значение',
+            value: f.value ?? '', placeholder: 'значение', 'aria-label': 'значение',
             onchange: (e) => {
               if (f.op === 'in') f.values = e.target.value.split(';').map((s) => s.trim()).filter(Boolean);
               else f.value = e.target.value;
             },
             onkeydown: (e) => { if (e.key === 'Enter') { e.target.blur(); App.page = 1; App.reload(); } },
           }),
-      el('button', { class: 'sm ghost', onclick: () => { App.filters.splice(i, 1); App.renderFilters(); App.reload(); } }, '✕'))));
+      el('button', { class: 'sm ghost', type: 'button', title: 'убрать условие',
+        onclick: () => { App.filters.splice(i, 1); App.renderFilters(); App.reload(); } }, '✕'))));
   },
 
   async loadFacets() {
     if (!App.table) return;
     const field = $('facetField').value;
-    try {
+    await UI.load($('facetList'), async () => {
       const res = await api.get('facets', {
         table: App.table, field, q: { filters: App.filters.filter((f) => f.field), match: $('filterMatch').value },
-      });
-      const max = Math.max(...res.values.map((v) => v.count), 1);
-      $('facetList').replaceChildren(...res.values.map((v) => el('div', {
-        class: 'bar-row', style: 'cursor:pointer;grid-template-columns:1fr auto',
-        title: 'кликните, чтобы отфильтровать',
-        onclick: () => { App.filters.push({ field, op: 'eq', value: v.value }); App.renderFilters(); App.page = 1; App.reload(); },
+      }, { timeout: 60000 });
+      const values = asList(res.values);
+      if (!values.length) return UI.empty({ icon: '🧩', text: 'В этом поле нет значений.' });
+      const max = Math.max(...values.map((v) => v.count), 1);
+      return values.map((v) => el('div', {
+        class: 'bar-row facet-row',
+        title: `Отфильтровать по «${v.value}»`,
+        onclick: () => { App.addFilter({ field, op: 'eq', value: v.value }); App.page = 1; App.reload(); },
       },
         el('div', {},
           el('div', { style: 'overflow:hidden;text-overflow:ellipsis' }, short(v.value, 26) || '(пусто)'),
           el('div', { class: 'bar-track', style: 'height:5px;margin-top:2px' },
             el('div', { class: 'bar-fill', style: `width:${(v.count / max) * 100}%` }))),
-        el('span', { class: 'bar-val' }, NUM.format(v.count)))));
-    } catch (e) { $('facetList').textContent = e.message; }
+        el('span', { class: 'bar-val' }, NUM.format(v.count))));
+    }, { kind: 'rows', rows: 6 }).catch(() => null);
   },
 
   async openColumns() {
-    const cols = App.lastResult?.columns || App.columns.map((c) => c.name);
+    const cols = App.lastResult?.columns || (App.columns || []).map((c) => c.name);
     const vis = new Set(App.visible || cols);
     let computed = [];
-    try { computed = (await api.get('columns', { table: App.table })).computed || []; } catch (e) { /* пусто */ }
+    try { computed = (await api.get('columns', { table: App.table })).computed || []; } catch (e) { computed = []; }
     const nameInput = el('input', { placeholder: 'название колонки', style: 'width:100%' });
     const exprInput = el('input', { placeholder: 'price / total_area', style: 'width:100%' });
     const labelOf = (name) => {
@@ -679,9 +779,9 @@ const App = {
     App.drawer('Колонки таблицы',
       el('div', {},
         el('div', { class: 'row tight', style: 'margin-bottom:10px' },
-          el('button', { class: 'sm', onclick: () => { App.visible = null; App.reload(); App.openColumns(); } }, 'Показать все'),
-          el('button', { class: 'sm', onclick: () => { App.visible = [App.idField, App.nameField]; App.reload(); App.openColumns(); } }, 'Только ключевые')),
-        ...cols.map((c) => el('label', { class: 'inline', style: 'display:flex;padding:3px 0' },
+          el('button', { class: 'sm', type: 'button', onclick: () => { App.visible = null; App.reload(); App.openColumns(); } }, 'Показать все'),
+          el('button', { class: 'sm', type: 'button', onclick: () => { App.visible = [App.idField, App.nameField]; App.reload(); App.openColumns(); } }, 'Только ключевые')),
+        ...cols.map((c) => el('label', { class: 'inline check-line' },
           el('input', {
             type: 'checkbox', checked: vis.has(c) ? '' : null,
             onchange: (e) => {
@@ -697,7 +797,7 @@ const App = {
           el('span', { class: 'chip' }, c.name), el('span', { class: 'tiny mono muted' }, c.expr),
           el('div', { class: 'spacer' }),
           el('button', {
-            class: 'sm ghost',
+            class: 'sm ghost', type: 'button',
             onclick: async () => {
               await api.post('computed_delete', { table: App.table, name: c.name });
               App.reload(); App.openColumns();
@@ -705,7 +805,7 @@ const App = {
           }, '✕'))),
         nameInput, el('div', { style: 'height:6px' }), exprInput,
         el('button', {
-          class: 'primary sm', style: 'margin-top:8px',
+          class: 'primary sm', style: 'margin-top:8px', type: 'button',
           onclick: async () => {
             try {
               await api.post('computed_save', {
@@ -719,7 +819,7 @@ const App = {
 
   openBulk() {
     if (!App.table) return;
-    const state = { field: App.columns[0].name, mode: 'set', value: '', find: '' };
+    const state = { field: (App.columns[0] || {}).name, mode: 'set', value: '', find: '' };
     const modes = {
       set: 'установить значение', replace: 'заменить текст',
       regex: 'заменить по рег. выражению', trim: 'убрать лишние пробелы',
@@ -728,9 +828,9 @@ const App = {
     const body = el('div', {});
     const render = () => body.replaceChildren(
       el('p', { class: 'tiny muted' },
-        `Правка применится ко всем строкам, подходящим под текущий фильтр
-         (сейчас: ${App.filters.length ? App.filters.length + ' условие(й)' : 'фильтра нет — вся таблица'}).
-         Данные в API не отправляются.`),
+        'Правка применится ко всем строкам, подходящим под текущий фильтр '
+        + `(сейчас: ${App.filters.length ? App.filters.length + ' условие(й)' : 'фильтра нет — вся таблица'}). `,
+        'В чужой API правки не отправляются.'),
       el('label', { class: 'field' }, 'колонка',
         el('select', { onchange: (e) => { state.field = e.target.value; } },
           App.columns.map((c) => el('option', { value: c.name, selected: c.name === state.field ? '' : null }, c.label || c.name)))),
@@ -746,30 +846,30 @@ const App = {
           el('input', { value: state.value, onchange: (e) => { state.value = e.target.value; } })) : null,
       el('div', { class: 'row', style: 'margin-top:13px' },
         el('button', {
-          class: 'primary',
+          class: 'primary', type: 'button',
           onclick: async () => {
             try {
               const r = await api.post('edit_bulk', {
                 table: App.table, field: state.field, mode: state.mode,
                 value: state.value, find: state.find,
                 filters: App.filters.filter((f) => f.field), match: $('filterMatch').value,
-              });
+              }, { timeout: 60000 });
               toast(`Изменено строк: ${r.updated}`);
               App.closeDrawer(); await App.loadMeta(); App.reload();
             } catch (e) { toast(e.message, true); }
           },
         }, 'Применить'),
-        el('button', { onclick: () => App.closeDrawer() }, 'Отмена')));
+        el('button', { type: 'button', onclick: () => App.closeDrawer() }, 'Отмена')));
     render();
     App.drawer('Массовая правка', body);
   },
 
   async saveView() {
-    const name = prompt('Название сохранённого вида:');
-    if (!name) return;
+    const name = await UI.prompt('Название сохранённого вида', '', { title: 'Сохранить вид' });
+    if (!name || !name.trim()) return;
     try {
       await api.post('view_save', {
-        name, table: App.table,
+        name: name.trim(), table: App.table,
         payload: { filters: App.filters, match: $('filterMatch').value, sort: App.sort, desc: App.desc, visible: App.visible },
       });
       toast('Вид сохранён'); App.loadViews();
@@ -777,75 +877,98 @@ const App = {
   },
 
   async loadViews() {
+    const box = $('savedViews');
+    if (!box) return;
     try {
       const res = await api.get('views', { source: App.table });
-      $('savedViews').replaceChildren(...(res.items.length
+      box.replaceChildren(...(asList(res.items).length
         ? res.items.map((v) => el('span', { class: 'chip' },
           el('span', { style: 'cursor:pointer', onclick: () => App.applyView(v) }, v.name),
-          el('button', { title: 'удалить', onclick: async () => { await api.post('view_delete', { id: v.id }); App.loadViews(); } }, '×')))
+          el('button', { type: 'button', title: 'удалить вид', onclick: async () => { await api.post('view_delete', { id: v.id }); App.loadViews(); } }, '×')))
         : [el('span', { class: 'tiny muted' }, 'сохранённых видов пока нет')]));
-    } catch (e) { /* ничего */ }
+    } catch (e) {
+      // Молчание здесь враждебно: пустой блок читается как «видов нет», и
+      // человек решает, что он их не сохранял, хотя список просто не
+      // загрузился. Сбой обязан быть назван — с причиной.
+      box.replaceChildren(el('span', { class: 'tiny warn' },
+        'сохранённые виды не загрузились: ' + ((e && e.message) ? e.message : String(e))));
+    }
   },
 
   applyView(v) {
-    const p = v.payload || {};
-    App.filters = p.filters || [];
+    const p = asObj(v.payload);
+    App.filters = asList(p.filters);
     App.sort = p.sort; App.desc = !!p.desc; App.visible = p.visible || null;
     $('filterMatch').value = p.match || 'AND';
     App.page = 1; App.renderFilters(); App.reload();
   },
 
   exportData(format) {
-    const qs = new URLSearchParams({ table: App.table, format, what: 'table', q: JSON.stringify(App.query()) });
-    window.location = `/api/export?${qs}`;
+    window.location = api.link('export', { table: App.table, format, what: 'table', q: App.query() });
   },
 
-  exportEdits(format) { window.location = `/api/export?what=edits&format=${format}`; },
+  exportEdits(format) { window.location = api.link('export', { what: 'edits', format }); },
 
   exportCompleteness(what, format) {
     const table = $('cTable').value;
     if (!table) { toast('Не выбрана таблица', true); return; }
     const threshold = +$('cThreshold').value || 80;
-    const filters = (App.table === table)
-      ? App.filters.filter((f) => f.field) : [];
-    const qs = new URLSearchParams({
+    const filters = (App.table === table) ? App.filters.filter((f) => f.field) : [];
+    window.location = api.link('export', {
       what: what === 'fields' ? 'completeness_fields' : 'completeness_records',
       format, table, threshold,
-      q: JSON.stringify({ filters, match: $('filterMatch').value }),
+      q: { filters, match: $('filterMatch').value },
     });
-    window.location = `/api/export?${qs}`;
   },
 
   exportExternal(format) {
     if (!App.extTable) { toast('Не выбрана таблица', true); return; }
-    const qs = new URLSearchParams({ table: App.extTable, format, what: 'table' });
-    window.location = `/api/export?${qs}`;
+    window.location = api.link('export', { table: App.extTable, format, what: 'table' });
   },
 
   exportCrossCheck(format) {
     if (!App.extTable) { toast('Не выбрана таблица', true); return; }
-    const qs = new URLSearchParams({
-      what: 'cross_check', source: App.extTable, format,
-    });
-    window.location = `/api/export?${qs}`;
+    window.location = api.link('export', { what: 'cross_check', source: App.extTable, format });
   },
 
+  /* ── панель записи (drawer) с фокус-трапом ──────────────────────────── */
   drawer(title, content) {
     const d = $('drawer');
+    App._drawerPrev = document.activeElement;
+    const closeBtn = el('button', { class: 'ghost', type: 'button', id: 'drawerCloseBtn',
+      title: 'Закрыть панель', onclick: () => App.closeDrawer() }, '✕');
     d.replaceChildren(
       el('div', { class: 'row', style: 'margin-bottom:13px' },
-        el('h2', { style: 'margin:0;font-size:16px' }, title),
-        el('div', { class: 'spacer' }),
-        el('button', { class: 'ghost', onclick: () => App.closeDrawer() }, '✕')),
+        el('h2', { class: 'drawer-title', id: 'drawerTitle', style: 'margin:0;font-size:16px' }, title),
+        el('div', { class: 'spacer' }), closeBtn),
       content);
     d.classList.add('open');
+    d.setAttribute('aria-hidden', 'false');
+    closeBtn.focus();
   },
-  closeDrawer() { $('drawer').classList.remove('open'); },
+
+  closeDrawer() {
+    const d = $('drawer');
+    if (!d.classList.contains('open')) return;
+    d.classList.remove('open');
+    d.setAttribute('aria-hidden', 'true');
+    if (App._drawerPrev && App._drawerPrev.focus) { try { App._drawerPrev.focus(); } catch (e) { /* nothing */ } }
+  },
+
+  trapDrawer(e) {
+    const d = $('drawer');
+    if (e.key !== 'Tab' || !d.classList.contains('open')) return;
+    const f = [...d.querySelectorAll('button, input, textarea, select, a[href]')].filter((x) => !x.disabled);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  },
 
   async openRecord(rid) {
     try {
       const r = await api.get('record', { table: App.table, id: rid });
-      const row = r.row;
+      const row = asObj(r.row);
       const labelOf = (name) => {
         const info = (App.columns || []).find((x) => x.name === name);
         return (info && info.label) || name;
@@ -858,9 +981,9 @@ const App = {
         dl.appendChild(el('dd', { style: edited ? 'color:var(--edit)' : '' },
           String(v ?? '—'), edited ? el('span', { class: 'tiny muted' }, ` (было: ${row._original[k]})`) : null));
       });
-      const noteBox = el('textarea', { rows: 2, placeholder: 'заметка к записи…' });
+      const noteBox = el('textarea', { rows: 2, placeholder: 'заметка к записи…', 'aria-label': 'заметка к записе' });
       noteBox.value = row._note || '';
-      const tagBox = el('input', { placeholder: 'добавить тег и Enter' });
+      const tagBox = el('input', { placeholder: 'добавить тег и Enter', 'aria-label': 'новый тег' });
       tagBox.addEventListener('keydown', async (e) => {
         if (e.key !== 'Enter' || !e.target.value.trim()) return;
         await api.post('tag', { table: App.table, id: rid, tag: e.target.value.trim(), on: true });
@@ -869,38 +992,40 @@ const App = {
 
       const content = el('div', {},
         el('div', { class: 'row tight', style: 'margin-bottom:11px' },
-          el('button', { class: 'sm', onclick: () => App.flag(rid, 'star', !row._star) }, row._star ? '★ в избранном' : '☆ в избранное'),
-          el('button', { class: 'sm', onclick: () => App.flag(rid, 'hidden', !row._hidden) }, row._hidden ? 'вернуть' : 'скрыть'),
-          r.edits.some((e) => e.active) ? el('button', {
-            class: 'sm danger',
+          el('button', { class: 'sm', type: 'button', onclick: () => App.flag(rid, 'star', !row._star) }, row._star ? '★ в избранном' : '☆ в избранное'),
+          el('button', { class: 'sm', type: 'button', onclick: () => App.flag(rid, 'hidden', !row._hidden) }, row._hidden ? 'вернуть' : 'скрыть'),
+          asList(r.edits).some((e) => e.active) ? el('button', {
+            class: 'sm danger', type: 'button',
             onclick: async () => { await api.post('edit_revert', { table: App.table, id: rid }); toast('Правки записи отменены'); App.openRecord(rid); App.reload(); },
           }, '↺ откатить правки') : null),
         el('div', { class: 'row tight', style: 'margin-bottom:9px' },
-          (row._tags || []).map((t) => el('span', { class: 'chip' }, t,
+          asList(row._tags).map((t) => el('span', { class: 'chip' }, t,
             el('button', {
+              type: 'button',
               onclick: async () => { await api.post('tag', { table: App.table, id: rid, tag: t, on: false }); App.openRecord(rid); App.reload(); },
             }, '×')))),
         tagBox,
         el('div', { style: 'margin-top:9px' }, noteBox,
           el('button', {
-            class: 'sm', style: 'margin-top:5px',
+            class: 'sm', style: 'margin-top:5px', type: 'button',
             onclick: async () => { await api.post('note', { table: App.table, id: rid, note: noteBox.value }); toast('Заметка сохранена'); App.reload(); },
           }, 'Сохранить заметку')),
         el('h3', { style: 'margin-top:16px' }, 'Значения'), dl,
         el('div', { id: 'relatedBox' }),
-        r.numeric_fields.length ? el('div', {},
+        asList(r.numeric_fields).length ? el('div', {},
           el('h3', { style: 'margin-top:16px' }, 'История значения'),
           el('select', {
+            'aria-label': 'поле для истории',
             onchange: (e) => App.recordSeries(rid, e.target.value),
           }, r.numeric_fields.map((f) => el('option', { value: f }, labelOf(f)))),
           el('div', { id: 'seriesBox', style: 'margin-top:9px' })) : null,
-        r.edits.length ? el('div', {},
+        asList(r.edits).length ? el('div', {},
           el('h3', { style: 'margin-top:16px' }, 'История правок'),
           el('div', { class: 'tiny' }, r.edits.map((e) => el('div', { style: 'padding:3px 0;border-bottom:1px solid var(--line)' },
             el('span', { class: e.active ? '' : 'muted' }, `${labelOf(e.field)}: ${e.old_value ?? '—'} → ${e.new_value}`),
-            el('span', { class: 'muted' }, ` · ${e.ts.replace('T', ' ')}${e.active ? '' : ' (отменена)'}`))))) : null);
+            el('span', { class: 'muted' }, ` · ${fmtTime(e.ts)}${e.active ? '' : ' (отменена)'}`))))) : null);
       App.drawer(`Запись ${rid}`, content);
-      if (r.numeric_fields.length) App.recordSeries(rid, r.numeric_fields[0]);
+      if (asList(r.numeric_fields).length) App.recordSeries(rid, r.numeric_fields[0]);
       App.loadRelated(rid);
     } catch (e) { toast(e.message, true); }
   },
@@ -908,64 +1033,87 @@ const App = {
   async loadRelated(rid) {
     const box = $('relatedBox');
     if (!box) return;
-    try {
+    await UI.load(box, async () => {
       const r = await api.get('related', { table: App.table, id: rid });
-      if (!r.groups.length) { box.replaceChildren(); return; }
-      box.replaceChildren(
-        el('h3', { style: 'margin-top:16px' }, 'Связанные записи'),
-        ...r.groups.map((g) => el('div', { style: 'margin-bottom:11px' },
+      const groups = asList(r.groups);
+      if (!groups.length) return null;
+      const nodes = [el('h3', { style: 'margin-top:16px' }, 'Связанные записи')];
+      groups.forEach((g) => {
+        const preview = el('div', { class: 'tiny muted' });
+        asList(g.rows).slice(0, 3).forEach((row) => {
+          const vals = Object.values(asObj(row))
+            .filter((v) => v !== null && typeof v !== 'object')
+            .slice(0, 4)
+            .join(' · ');
+          preview.appendChild(el('div',
+            { style: 'padding:2px 0;overflow:hidden;text-overflow:ellipsis' }, short(vals, 70)));
+        });
+        const goto = el('button', {
+          class: 'sm', type: 'button',
+          onclick: async () => {
+            App.closeDrawer();
+            await App.switchTable(g.table);
+            App.filters = [{
+              field: g.direction === 'child' ? g.filter_field : g.id_field,
+              op: 'eq', value: g.link_value,
+            }];
+            App.renderFilters();
+            $('filterPanel').style.display = 'block';
+            App.page = 1;
+            App.reload();
+            Router.set('data', g.table);
+          },
+        }, 'Показать все →');
+        nodes.push(el('div', { style: 'margin-bottom:11px' },
           el('div', { class: 'row tight' },
             el('b', {}, g.table),
-            el('span', { class: 'pill info' }, `${NUM.format(g.count)}`),
-            el('div', { class: 'spacer' }),
-            el('button', {
-              class: 'sm',
-              onclick: async () => {
-                App.closeDrawer();
-                await App.switchTable(g.table);
-                App.filters = [{
-                  field: g.direction === 'child' ? g.filter_field : g.id_field,
-                  op: 'eq', value: g.link_value,
-                }];
-                App.renderFilters();
-                $('filterPanel').style.display = 'block';
-                App.page = 1;
-                App.reload();
-              },
-            }, 'Показать все →')),
-          el('div', { class: 'tiny muted' }, g.rows.slice(0, 3).map((row) =>
-            el('div', { style: 'padding:2px 0;overflow:hidden;text-overflow:ellipsis' },
-              short(Object.values(row).filter((v) =>
-                v !== null && typeof v !== 'object').slice(0, 4).join(' · '), 70)))))));
-    } catch (e) { box.replaceChildren(); }
+            el('span', { class: 'pill info' }, NUM.format(g.count || 0)),
+            el('div', { class: 'spacer' }), goto),
+          preview));
+      });
+      return nodes;
+    }, { kind: 'rows', rows: 2 }).catch(() => null);
   },
 
   async recordSeries(rid, field) {
     const box = $('seriesBox');
     if (!box) return;
-    try {
+    await UI.load(box, async () => {
       const r = await api.get('record_series', { source: App.table, id: rid, field });
-      if (!r.series.length) {
-        box.replaceChildren(el('div', { class: 'tiny muted' },
-          'История по этой записи ещё не накоплена — она появляется после нескольких запусков сбора.'));
-        return;
+      if (r.reason) {
+        // пустой ряд из-за сбоя чтения — это НЕ «истории ещё нет»
+        return el('div', { class: 'tiny warn' },
+          'Историю по этой записи не удалось прочитать: ' + r.reason);
       }
-      box.replaceChildren(lineChart(field, r.series.map((s) => (s.ts || '').slice(5, 10)),
-        [{ name: field, values: r.series.map((s) => s.value) }]));
-    } catch (e) { box.textContent = e.message; }
+      if (!asList(r.series).length) {
+        return el('div', { class: 'tiny muted' },
+          'История по этой записи ещё не накоплена — она появляется после нескольких запусков сбора.');
+      }
+      return lineChart(field, r.series.map((s) => (s.ts || '').slice(5, 10)),
+        [{ name: field, values: r.series.map((s) => s.value) }]);
+    }, { kind: 'chart', rows: 1 }).catch(() => null);
   },
 
-  async initSearch() {
-    const m = App.meta?.search || {};
+  /* ── поиск ────────────────────────────────────────────────────────────── */
+  async openSearch(arg) {
+    App.initSearch();
+    if (arg) {
+      $('searchInput').value = arg;
+      await App.runSearch();
+    }
+  },
+
+  initSearch() {
+    const m = asObj(App.meta && App.meta.search);
     $('searchMeta').textContent = m.built_at
-      ? `индекс: ${NUM.format(m.docs)} записей, собран ${m.built_at.replace('T', ' ')}`
+      ? `индекс: ${NUM.format(m.docs)} записей, собран ${fmtTime(m.built_at)}`
       : 'индекс ещё не построен';
   },
 
   async rebuildIndex() {
     toast('Строю индекс, это может занять минуту…');
     try {
-      const r = await api.post('search_rebuild');
+      const r = await api.post('search_rebuild', {}, { timeout: 180000 });
       toast(`Индекс готов: ${NUM.format(r.documents)} записей`);
       await App.loadMeta(); App.initSearch();
     } catch (e) { toast(e.message, true); }
@@ -974,39 +1122,53 @@ const App = {
   async runSearch() {
     const q = $('searchInput').value.trim();
     if (!q) return;
-    try {
-      const r = await api.get('search', { q, source: $('searchSource').value, limit: 120 });
-      const box = $('searchResults');
-      if (!r.results.length) {
-        box.replaceChildren(el('div', { class: 'card empty' }, el('span', { class: 'big' }, '🔍'),
-          r.meta.built_at ? 'Ничего не найдено.' : 'Индекс не построен — нажмите «Перестроить индекс».'));
-        return;
+    Router.set('search', q);
+    const box = $('searchResults');
+    await UI.load(box, async () => {
+      const r = await api.get('search', { q, source: $('searchSource').value, limit: 120 }, { timeout: 60000 });
+      const items = asList(r.results);
+      if (!items.length) {
+        return el('div', { class: 'card' }, UI.empty({
+          icon: '🔍',
+          text: asObj(r.meta).built_at ? 'Ничего не найдено.' : 'Индекс не построен — нажмите «Перестроить индекс».',
+          actionLabel: asObj(r.meta).built_at ? '' : 'Перестроить индекс',
+          onAction: () => App.rebuildIndex(),
+        }));
       }
-      if (r.results[0].error) { box.replaceChildren(el('div', { class: 'card empty' }, r.results[0].error)); return; }
-      box.replaceChildren(el('div', { class: 'card' },
-        el('h3', {}, `Найдено: ${r.results.length}`),
-        ...r.results.map((x) => el('div', {
-          style: 'padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer',
-          onclick: () => { App.show('data'); App.switchTable(x.source).then(() => App.openRecord(x.record_id)); },
+      if (items[0].error) return el('div', { class: 'card' }, UI.errorBox(new Error(items[0].error)));
+      return el('div', { class: 'card' },
+        el('h3', {}, `Найдено: ${items.length}`),
+        ...items.map((x) => el('div', {
+          class: 'search-hit',
+          onclick: () => { Router.go('data', x.source); App.switchTable(x.source).then(() => App.openRecord(x.record_id)); },
         },
           el('div', {}, el('span', { class: 'pill info' }, x.source), ' ',
             el('b', {}, x.title || x.record_id),
             el('span', { class: 'muted tiny' }, ` · id ${x.record_id}`)),
-          el('div', { class: 'tiny muted', html: esc(x.snippet).replace(/«/g, '<b style="color:var(--accent)">').replace(/»/g, '</b>') })))));
-    } catch (e) { toast(e.message, true); }
+          el('div', { class: 'tiny muted', html: esc(x.snippet).replace(/«/g, '<b style="color:var(--accent)">').replace(/»/g, '</b>') }))));
+    }, { kind: 'rows', rows: 6 }).catch(() => null);
   },
 
-  initAnalytics() {
+  /* ── аналитика ────────────────────────────────────────────────────────── */
+  async openAnalytics(arg) {
+    if (arg && ['pivot', 'summary', 'cross', 'trend', 'corr', 'pareto', 'hist', 'top', 'outliers', 'dupes'].includes(arg)) {
+      App.anTab = arg;
+      document.querySelectorAll('#anTabs button').forEach((x) =>
+        x.classList.toggle('active', x.dataset.an === arg));
+    }
     if (!$('anTable').value) $('anTable').value = App.table || App.firstTable();
-    App.analyticsTableChanged();
+    await App.analyticsTableChanged();
   },
 
   async analyticsTableChanged() {
     const table = $('anTable').value;
     if (!table) return;
-    const info = await api.get('columns', { table });
-    App.anColumns = info.columns;
-    App.renderAnPanel();
+    await UI.load($('anPanel'), async () => {
+      const info = await api.get('columns', { table }, { timeout: 60000 });
+      App.anColumns = info.columns;
+      App.renderAnPanel();
+      return null;
+    }, { kind: 'rows', rows: 2 }).catch(() => null);
   },
 
   anFilters() {
@@ -1019,197 +1181,206 @@ const App = {
     const names = cols.map((c) => c.name);
     const labels = Object.fromEntries(cols.map((c) => [c.name, c.label || c.name]));
     const numeric = cols.filter((c) => /INT|REAL|NUM|FLOA/.test(c.type)).map((c) => c.name);
-    const sel = (id, list, extra) => el('select', { id },
+    const sel = (id, list, extra) => el('select', { id, 'aria-label': id },
       (extra ? [el('option', { value: '' }, extra)] : [])
         .concat(list.map((n) => el('option', { value: n }, labels[n] || n))));
     const panel = $('anPanel');
     $('anResult').replaceChildren();
 
+    if (!names.length) {
+      panel.replaceChildren(el('div', { class: 'card' },
+        UI.empty({ icon: '📊', text: 'В таблице нет колонок — выберите другую таблицу.' })));
+      return;
+    }
+
     if (App.anTab === 'pivot') {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'разрез (группировка)', sel('anDim', names)),
-          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg' },
+          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg', 'aria-label': 'агрегация' },
             Object.entries({
               count: 'количество', count_distinct: 'уникальных', sum: 'сумма', avg: 'среднее',
               median: 'медиана', min: 'минимум', max: 'максимум', p25: '25-й перцентиль', p75: '75-й перцентиль',
             }).map(([k, v]) => el('option', { value: k }, v)))),
           el('label', { class: 'field' }, 'поле значения', sel('anMetric', numeric.length ? numeric : names, '— не нужно —')),
-          el('button', { class: 'primary', onclick: () => App.runPivot() }, 'Построить'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runPivot() }, 'Построить'))));
     } else if (App.anTab === 'cross') {
       panel.replaceChildren(el('div', { class: 'card' }, el('div', { class: 'row' },
         el('label', { class: 'field' }, 'строки', sel('anRow', names)),
         el('label', { class: 'field' }, 'колонки', sel('anCol', names)),
-        el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg2' },
+        el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg2', 'aria-label': 'агрегация' },
           Object.entries({ count: 'количество', avg: 'среднее', median: 'медиана', sum: 'сумма' })
             .map(([k, v]) => el('option', { value: k }, v)))),
         el('label', { class: 'field' }, 'поле значения', sel('anMetric2', numeric.length ? numeric : names, '— не нужно —')),
-        el('button', { class: 'primary', onclick: () => App.runCross() }, 'Построить'))));
+        el('button', { class: 'primary', type: 'button', onclick: () => App.runCross() }, 'Построить'))));
     } else if (App.anTab === 'summary') {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'разрез', sel('anDim', names)),
           el('label', { class: 'field' }, 'числовое поле', sel('anMetric', numeric.length ? numeric : names)),
-          el('button', { class: 'primary', onclick: () => App.runSummary() }, 'Построить'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runSummary() }, 'Построить'))));
     } else if (App.anTab === 'trend') {
       const dateLike = names.filter((n) => /date|дата|created|updated|deadline|_at|from|to/i.test(n));
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'колонка с датой', sel('anDate', dateLike.length ? dateLike : names)),
-          el('label', { class: 'field' }, 'детализация', el('select', { id: 'anGran' },
+          el('label', { class: 'field' }, 'детализация', el('select', { id: 'anGran', 'aria-label': 'детализация' },
             Object.entries({ day: 'по дням', week: 'по неделям', month: 'по месяцам', year: 'по годам' })
               .map(([k, v]) => el('option', { value: k, selected: k === 'month' ? '' : null }, v)))),
-          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg3' },
+          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg3', 'aria-label': 'агрегация' },
             Object.entries({ count: 'количество', avg: 'среднее', median: 'медиана', sum: 'сумма', max: 'максимум' })
               .map(([k, v]) => el('option', { value: k }, v)))),
           el('label', { class: 'field' }, 'поле значения', sel('anMetric3', numeric.length ? numeric : names, '— не нужно —')),
-          el('button', { class: 'primary', onclick: () => App.runTrend() }, 'Построить'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runTrend() }, 'Построить'))));
     } else if (App.anTab === 'corr') {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'поле X', sel('anX', numeric.length ? numeric : names)),
           el('label', { class: 'field' }, 'поле Y', sel('anY', numeric.length ? numeric : names)),
-          el('button', { class: 'primary', onclick: () => App.runCorr() }, 'Посчитать'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runCorr() }, 'Посчитать'))));
     } else if (App.anTab === 'pareto') {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'разрез', sel('anDim', names)),
-          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg4' },
+          el('label', { class: 'field' }, 'агрегация', el('select', { id: 'anAgg4', 'aria-label': 'агрегация' },
             Object.entries({ count: 'количество', sum: 'сумма' }).map(([k, v]) => el('option', { value: k }, v)))),
           el('label', { class: 'field' }, 'поле значения', sel('anMetric4', numeric.length ? numeric : names, '— не нужно —')),
-          el('button', { class: 'primary', onclick: () => App.runPareto() }, 'Построить'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runPareto() }, 'Построить'))));
     } else if (App.anTab === 'hist') {
       panel.replaceChildren(el('div', { class: 'card' }, el('div', { class: 'row' },
         el('label', { class: 'field' }, 'числовое поле', sel('anField', numeric.length ? numeric : names)),
         el('label', { class: 'field' }, 'интервалов', el('input', { id: 'anBins', type: 'number', value: 20, min: 4, max: 60, style: 'width:90px' })),
-        el('button', { class: 'primary', onclick: () => App.runHist() }, 'Построить'))));
+        el('button', { class: 'primary', type: 'button', onclick: () => App.runHist() }, 'Построить'))));
     } else if (App.anTab === 'top') {
       panel.replaceChildren(el('div', { class: 'card' }, el('div', { class: 'row' },
         el('label', { class: 'field' }, 'поле', sel('anField', numeric.length ? numeric : names)),
         el('label', { class: 'field' }, 'подпись', sel('anLabel', names, '— id —')),
         el('label', { class: 'field' }, 'сколько', el('input', { id: 'anN', type: 'number', value: 10, min: 3, max: 50, style: 'width:80px' })),
-        el('button', { class: 'primary', onclick: () => App.runTop() }, 'Показать'))));
+        el('button', { class: 'primary', type: 'button', onclick: () => App.runTop() }, 'Показать'))));
     } else if (App.anTab === 'outliers') {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'числовое поле', sel('anField', numeric.length ? numeric : names)),
           el('label', { class: 'field' }, 'искать внутри групп', sel('anGroup', names, '— по всей таблице —')),
           el('label', { class: 'field' }, 'порог', el('input', { id: 'anZ', type: 'number', value: 3.5, step: 0.5, min: 1.5, style: 'width:90px' })),
-          el('button', { class: 'primary', onclick: () => App.runOutliers() }, 'Найти'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runOutliers() }, 'Найти'))));
     } else {
       panel.replaceChildren(el('div', { class: 'card' },
         el('div', { class: 'row' },
           el('label', { class: 'field' }, 'ключ дубликата', sel('anField', names)),
           el('label', { class: 'field' }, 'и (необязательно)', sel('anField2', names, '— только первое —')),
-          el('button', { class: 'primary', onclick: () => App.runDupes() }, 'Найти'))));
+          el('button', { class: 'primary', type: 'button', onclick: () => App.runDupes() }, 'Найти'))));
     }
   },
 
+  /* каждая аналитическая сборка — один и тот же паттерн: скелетон → результат/ошибка */
   async runPivot() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('pivot', {
         table: $('anTable').value, dimensions: $('anDim').value,
         metric: $('anMetric').value, agg: $('anAgg').value, q: App.anFilters(), limit: 60,
-      });
-      const dim = r.dimensions[0];
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      }, { timeout: 90000 });
+      const dim = asList(r.dimensions)[0] || ($('anDim') ? $('anDim').value : '') || 'значение';
+      return el('div', { class: 'card' },
         el('h3', {}, `${r.agg_label}${r.metric ? ' · ' + r.metric : ''} по «${dim}»`),
-        barList(r.data.map((d) => ({ label: d[dim], value: d.value, digits: 2 })))),
-        renderTable([dim, 'value', 'rows_count'], r.data.map((d) => ({
+        barList(asList(r.data).map((d) => ({ label: d[dim], value: d.value, digits: 2 }))),
+        renderTable([dim, 'value', 'rows_count'], asList(r.data).map((d) => ({
           [dim]: d[dim], value: d.value, rows_count: d.rows_count,
         }))));
-    } catch (e) { toast(e.message, true); }
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runCross() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('crosstab', {
         table: $('anTable').value, row_field: $('anRow').value, col_field: $('anCol').value,
         metric: $('anMetric2').value, agg: $('anAgg2').value, q: App.anFilters(),
-      });
-      if (!r.rows.length) {
-        $('anResult').replaceChildren(el('div', { class: 'card empty' }, 'Нет данных для этой пары полей.'));
-        return;
+      }, { timeout: 90000 });
+      if (!asList(r.rows).length) {
+        return el('div', { class: 'card' }, UI.empty({ icon: '🧮', text: 'Нет данных для этой пары полей.' }));
       }
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      return el('div', { class: 'card' },
         el('h3', {}, `${r.agg_label}: ${r.row_field} × ${r.col_field}`),
-        heatTable(r.row_field, r.rows, r.cols, r.matrix)));
-    } catch (e) { toast(e.message, true); }
+        heatTable(r.row_field, r.rows, r.cols, r.matrix));
+    }, { kind: 'table', rows: 6 }).catch(() => null);
   },
 
   async runSummary() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('group_summary', {
         table: $('anTable').value, dimension: $('anDim').value,
         metric: $('anMetric').value, q: App.anFilters(),
-      });
-      if (!r.groups.length) {
-        $('anResult').replaceChildren(el('div', { class: 'card empty' }, 'Нет данных для сводки.'));
-        return;
+      }, { timeout: 90000 });
+      if (!asList(r.groups).length) {
+        return el('div', { class: 'card' }, UI.empty({ icon: '📊', text: 'Нет данных для сводки.' }));
       }
       const rows = r.groups.map((g) => ({
         [r.dimension]: g.group ?? '(пусто)', строк: g.rows_count,
         среднее: g.avg, медиана: g.median, 'разброс (IQR)': g.iqr,
         минимум: g.min, максимум: g.max, сумма: g.sum,
       }));
-      $('anResult').replaceChildren(
+      return [
         el('div', { class: 'card' },
           el('h3', {}, `«${r.metric}» по «${r.dimension}» · ${r.groups.length} групп`),
           boxPlot(r.groups.map((g) => ({
             label: g.group ?? '(пусто)', min: g.min, p25: g.p25, median: g.median,
             p75: g.p75, max: g.max,
           })))),
-        el('div', { class: 'card' }, el('h3', {}, 'Полная таблица'), renderTable(Object.keys(rows[0] || {}), rows)));
-    } catch (e) { toast(e.message, true); }
+        el('div', { class: 'card' }, el('h3', {}, 'Полная таблица'), renderTable(Object.keys(rows[0] || {}), rows)),
+      ];
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runTrend() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('timeseries', {
         table: $('anTable').value, date_field: $('anDate').value,
         granularity: $('anGran').value, agg: $('anAgg3').value,
         metric: $('anMetric3').value, q: App.anFilters(),
-      });
-      if (!r.data.length) {
-        $('anResult').replaceChildren(el('div', { class: 'card empty' },
-          `В колонке «${r.date_field}» не нашлось разбираемых дат.`));
-        return;
+      }, { timeout: 90000 });
+      if (!asList(r.data).length) {
+        return el('div', { class: 'card' }, UI.empty({ icon: '📉',
+          text: `В колонке «${r.date_field}» не нашлось разбираемых дат.` }));
       }
-      $('anResult').replaceChildren(el('div', { class: 'card' },
-        lineChart(`${r.agg_label}${r.metric ? ' · ' + r.metric : ''} ${r.granularity_label}`,
-          r.data.map((d) => d.period), [{ name: r.metric || 'записей', values: r.data.map((d) => d.value) }])),
+      const seriesData = asList(r.data);
+      return [
+        el('div', { class: 'card' },
+          lineChart(`${r.agg_label}${r.metric ? ' · ' + r.metric : ''} ${r.granularity_label}`,
+            seriesData.map((d) => d.period),
+            [{ name: r.metric || 'записей', values: seriesData.map((d) => d.value) }])),
         el('div', { class: 'card' },
           el('h3', {}, 'Значения по периодам'),
           renderTable(['период', 'значение', 'строк'],
-            r.data.map((d) => ({ 'период': d.period, 'значение': d.value, 'строк': d.rows_count })))));
-    } catch (e) { toast(e.message, true); }
+            seriesData.map((d) => ({ период: d.period, значение: d.value, строк: d.rows_count })))),
+      ];
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runCorr() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('correlation', {
         table: $('anTable').value, x: $('anX').value, y: $('anY').value, q: App.anFilters(),
-      });
-      if (r.message) { $('anResult').replaceChildren(el('div', { class: 'card empty' }, r.message)); return; }
+      }, { timeout: 90000 });
+      if (r.message) return el('div', { class: 'card' }, UI.empty({ icon: '🔗', text: r.message }));
       const strong = Math.abs(r.r) >= 0.6;
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      return el('div', { class: 'card' },
         el('div', { class: 'row tight', style: 'margin-bottom:11px' },
           el('span', { class: 'pill ' + (strong ? 'ok' : 'info') }, `r = ${r.r}`),
           el('span', { class: 'pill info' }, r.strength),
           el('span', { class: 'muted tiny' }, `по ${NUM.format(r.n)} строкам, где заполнены оба поля`)),
-        scatterChart(`${r.y_field} в зависимости от ${r.x_field}`, r.points, r.x_field, r.y_field, r)));
-    } catch (e) { toast(e.message, true); }
+        scatterChart(`${r.y_field} в зависимости от ${r.x_field}`, r.points, r.x_field, r.y_field, r));
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runPareto() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('pareto', {
         table: $('anTable').value, dimension: $('anDim').value,
         agg: $('anAgg4').value, metric: $('anMetric4').value, q: App.anFilters(),
-      });
-      if (r.message) { $('anResult').replaceChildren(el('div', { class: 'card empty' }, r.message)); return; }
+      }, { timeout: 90000 });
+      if (r.message) return el('div', { class: 'card' }, UI.empty({ icon: '📊', text: r.message }));
       const labels = r.data.map((d) => short(d[r.dimension], 14));
-      $('anResult').replaceChildren(
+      return [
         el('div', { class: 'card' },
           el('div', { class: 'row tight', style: 'margin-bottom:11px' },
             el('span', { class: 'pill ok' }, `A: ${r.a_count}`),
@@ -1221,115 +1392,130 @@ const App = {
         el('div', { class: 'card' },
           el('h3', {}, 'Вклад групп'),
           renderTable([r.dimension, 'значение', 'доля, %', 'накоплено, %', 'группа'],
-            r.data.map((d) => ({
-              [r.dimension]: d[r.dimension] ?? '(пусто)', 'значение': d.value,
-              'доля, %': d.share, 'накоплено, %': d.cumulative, 'группа': d.abc,
-            })))));
-    } catch (e) { toast(e.message, true); }
+            asList(r.data).map((d) => ({
+              [r.dimension]: d[r.dimension] ?? '(пусто)', значение: d.value,
+              'доля, %': d.share, 'накоплено, %': d.cumulative, группа: d.abc,
+            })))),
+      ];
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runHist() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('histogram', {
         table: $('anTable').value, field: $('anField').value, bins: $('anBins').value, q: App.anFilters(),
-      });
-      if (r.message) { $('anResult').replaceChildren(el('div', { class: 'card empty' }, r.message)); return; }
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      }, { timeout: 90000 });
+      if (r.message) return el('div', { class: 'card' }, UI.empty({ icon: '📊', text: r.message }));
+      return el('div', { class: 'card' },
         el('h3', {}, `Распределение «${r.field}» · ${NUM.format(r.total)} значений`),
-        barList(r.bins.map((b) => ({ label: `${fmtNum(b.from)} … ${fmtNum(b.to)}`, value: b.count })))));
-    } catch (e) { toast(e.message, true); }
+        barList(asList(r.bins).map((b) => ({ label: `${fmtNum(b.from)} … ${fmtNum(b.to)}`, value: b.count }))));
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runTop() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('topbottom', {
         table: $('anTable').value, field: $('anField').value, n: $('anN').value,
         label_field: $('anLabel').value, q: App.anFilters(),
-      });
+      }, { timeout: 90000 });
       const labelField = $('anLabel').value;
       const labelOf = (row) => (labelField && row[labelField] != null) ? row[labelField]
         : (row[App.idField] ?? '');
-      const cols = Object.keys(r.top[0] || { [r.field]: null }).filter((c) => c !== '_v');
-      const toBars = (list) => list.map((row) => ({ label: labelOf(row), value: row[r.field] }));
-      $('anResult').replaceChildren(
+      const cols = Object.keys((asList(r.top)[0]) || { [r.field]: null }).filter((c) => c !== '_v');
+      const toBars = (list) => asList(list).map((row) => ({ label: labelOf(row), value: row[r.field] }));
+      return [
         el('div', { class: 'card' }, el('h3', {}, `Максимальные значения «${r.field}»`),
-          r.top.length ? barList(toBars(r.top)) : el('div', { class: 'empty' }, 'Нет данных.'),
-          r.top.length ? renderTable(cols, r.top) : null),
+          asList(r.top).length ? barList(toBars(r.top)) : UI.empty({ icon: '📈', text: 'Нет данных.' }),
+          asList(r.top).length ? renderTable(cols, r.top) : null),
         el('div', { class: 'card' }, el('h3', {}, `Минимальные значения «${r.field}»`),
-          r.bottom.length ? barList(toBars(r.bottom)) : el('div', { class: 'empty' }, 'Нет данных.'),
-          r.bottom.length ? renderTable(cols, r.bottom) : null));
-    } catch (e) { toast(e.message, true); }
+          asList(r.bottom).length ? barList(toBars(r.bottom)) : UI.empty({ icon: '📉', text: 'Нет данных.' }),
+          asList(r.bottom).length ? renderTable(cols, r.bottom) : null),
+      ];
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runOutliers() {
-    try {
+    await UI.load($('anResult'), async () => {
       const r = await api.get('outliers', {
         table: $('anTable').value, field: $('anField').value,
         group_by: $('anGroup').value, threshold: $('anZ').value, q: App.anFilters(),
-      });
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      }, { timeout: 90000 });
+      return el('div', { class: 'card' },
         el('h3', {}, `Выбросы «${r.field}»: ${r.found} из ${NUM.format(r.checked)} проверенных`),
-        r.items.length ? zStrip(r.items, r.threshold)
-          : el('div', { class: 'empty' }, 'Выбросов не найдено — значения распределены ровно.'),
-        r.items.length ? renderTable(['value', 'median', 'z', 'direction', 'group'],
+        asList(r.items).length ? zStrip(r.items, r.threshold)
+          : UI.empty({ icon: '✅', text: 'Выбросов не найдено — значения распределены ровно.' }),
+        asList(r.items).length ? renderTable(['value', 'median', 'z', 'direction', 'group'],
           r.items.map((i) => ({ value: i.value, median: i.median, z: i.z, direction: i.direction, group: i.group ?? '—' })))
-          : null));
-    } catch (e) { toast(e.message, true); }
+          : null);
+    }, { kind: 'chart', rows: 6 }).catch(() => null);
   },
 
   async runDupes() {
-    try {
+    await UI.load($('anResult'), async () => {
       const fields = [$('anField').value, $('anField2').value].filter(Boolean).join(',');
-      const r = await api.get('duplicates', { table: $('anTable').value, fields, q: App.anFilters() });
-      $('anResult').replaceChildren(el('div', { class: 'card' },
+      const r = await api.get('duplicates', { table: $('anTable').value, fields, q: App.anFilters() },
+        { timeout: 90000 });
+      return el('div', { class: 'card' },
         el('h3', {}, `Групп с дублями: ${NUM.format(r.group_count)} · лишних строк: ${NUM.format(r.extra_rows)}`),
-        r.groups.length ? renderTable([...r.fields, 'n'], r.groups)
-          : el('div', { class: 'empty' }, 'Дубликатов нет.')));
-    } catch (e) { toast(e.message, true); }
+        asList(r.groups).length ? renderTable([...r.fields, 'n'], r.groups)
+          : UI.empty({ icon: '✅', text: 'Дубликатов нет.' }));
+    }, { kind: 'table', rows: 6 }).catch(() => null);
   },
 
-  initQuality() {
+  /* ── качество ─────────────────────────────────────────────────────────── */
+  async openQuality(arg) {
+    const names = (App.meta?.tables || []).map((t) => t.name);
+    if (arg && names.includes(arg)) $('qTable').value = arg;
     if (!$('qTable').value) $('qTable').value = App.table || App.firstTable();
-    App.loadQuality(); App.loadAnomalies();
+    await Promise.all([App.loadQuality(), App.loadAnomalies()]);
+    Router.set('quality', $('qTable').value);
   },
 
   async loadQuality() {
     const table = $('qTable').value;
     if (!table) return;
-    $('qualityTable').replaceChildren(el('div', { class: 'muted tiny' }, 'считаю…'));
-    try {
-      const r = await api.get('profile', { table });
-      const rows = r.columns.map((c) => ({
+    await UI.load($('qualityTable'), async () => {
+      const r = await api.get('profile', { table }, { timeout: 90000 });
+      const rows = asList(r.columns).map((c) => ({
         колонка: c.label || c.field, 'заполнено, %': c.fill_rate, пусто: c.empty,
         уникальных: c.unique, минимум: c.min, медиана: c.median, максимум: c.max,
       }));
-      $('qualityTable').replaceChildren(renderTable(Object.keys(rows[0] || {}), rows));
-    } catch (e) { $('qualityTable').textContent = e.message; }
+      if (!rows.length) return UI.empty({ icon: '🧪', text: 'В таблице нет колонок.' });
+      return renderTable(Object.keys(rows[0]), rows);
+    }, { kind: 'table', rows: 8 }).catch(() => null);
   },
 
   async loadAnomalies() {
-    try {
-      const r = await api.get('anomalies', { severity: $('anomSeverity').value });
-      const box = $('anomalyList');
-      if (!r.items.length) {
-        box.replaceChildren(el('div', { class: 'empty tiny' },
-          'Аномалий не записано. Они появляются после запусков сбора.'));
-        return;
+    await UI.load($('anomalyList'), async () => {
+      const r = await api.get('anomalies', { severity: $('anomSeverity').value }, { timeout: 60000 });
+      const items = asList(r.items);
+      if (r.reason) {
+        // галочка «всё чисто» при сломанной базе — самая вредная из лживых пустот
+        return UI.empty({ icon: '⚠️',
+          text: 'Список аномалий не удалось прочитать: ' + r.reason });
       }
-      box.replaceChildren(...r.items.slice(0, 200).map((a) => el('div', {
+      if (!items.length) {
+        return UI.empty({ icon: '✅',
+          text: 'Аномалий не записано. Они появляются после запусков сбора.' });
+      }
+      return items.slice(0, 200).map((a) => el('div', {
         style: 'padding:7px 0;border-bottom:1px solid var(--line)',
       },
         el('div', { class: 'row tight' },
           el('span', { class: 'pill ' + (a.severity === 'critical' ? 'crit' : a.severity === 'warning' ? 'warn' : 'info') },
             a.severity === 'critical' ? 'критично' : a.severity === 'warning' ? 'внимание' : 'инфо'),
           el('span', { class: 'muted tiny' }, `${a.source || '—'} · ${a.kind} · запуск #${a.run_id}`)),
-        el('div', {}, a.message))));
-    } catch (e) { $('anomalyList').textContent = e.message; }
+        el('div', {}, a.message)));
+    }, { kind: 'rows', rows: 5 }).catch(() => null);
   },
 
-  initCompleteness() {
+  /* ── полнота ──────────────────────────────────────────────────────────── */
+  async openCompleteness(arg) {
+    const names = (App.meta?.tables || []).map((t) => t.name);
+    if (arg && names.includes(arg)) $('cTable').value = arg;
     if (!$('cTable').value) $('cTable').value = App.table || App.firstTable();
-    App.loadCompleteness();
+    await App.loadCompleteness();
+    Router.set('completeness', $('cTable').value);
   },
 
   async loadCompleteness() {
@@ -1338,15 +1524,20 @@ const App = {
     const threshold = +$('cThreshold').value || 80;
     const q = (App.table === table)
       ? { filters: App.filters.filter((f) => f.field), match: $('filterMatch').value } : {};
-    $('cFields').replaceChildren(el('div', { class: 'muted tiny' }, 'считаю…'));
-    $('cGroups').replaceChildren(el('div', { class: 'muted tiny' }, 'считаю…'));
+    $('cKpis').replaceChildren(UI.skeleton('kpi', 3));
+    $('cFields').replaceChildren(UI.skeleton('rows', 8));
+    $('cRecords').replaceChildren(UI.skeleton('table', 6));
+    $('cGroups').replaceChildren(UI.skeleton('rows', 4));
+    // Динамику грузим отдельно и не ждём: она не влияет на основной срез,
+    // а вешать её на общий await — значит замедлить весь экран.
+    App.loadCompletenessHistory(table);
     try {
       const [f, rec] = await Promise.all([
-        api.get('completeness_fields', { table, q }),
-        api.get('completeness_records', { table, threshold, q }),
+        api.get('completeness_fields', { table, q }, { timeout: 120000 }),
+        api.get('completeness_records', { table, threshold, q }, { timeout: 120000 }),
       ]);
 
-      const pct = f.overall.pct;
+      const pct = f.overall ? f.overall.pct : null;
       $('cKpis').replaceChildren(
         el('div', { class: 'kpi' },
           el('div', { class: 'label' }, 'Взвешенная заполненность'),
@@ -1364,48 +1555,45 @@ const App = {
 
       $('badgeComp').textContent = rec.below || '';
 
-      const worst = [...f.fields].sort((a, b) => a.fill_rate - b.fill_rate);
+      const worst = [...asList(f.fields)].sort((a, b) => a.fill_rate - b.fill_rate);
       $('cFields').replaceChildren(barList(worst.map((c) => ({
         label: (c.label || c.field) + (c.kind === 'required' ? ' *' : ''),
         value: c.fill_rate, digits: 1,
+        tone: c.fill_rate < 50 ? 'crit' : c.fill_rate < 90 ? 'warn' : 'ok',
       }))));
-      [...$('cFields').querySelectorAll('.bar-row')].forEach((row) => {
-        const raw = row.querySelector('.bar-val').textContent
-          .replace(/\u00a0|\s/g, '').replace(',', '.');
-        const v = parseFloat(raw);
-        const fill = row.querySelector('.bar-fill');
-        if (!fill || isNaN(v)) return;
-        fill.classList.add(v < 50 ? 'fill-crit' : v < 90 ? 'fill-warn' : 'fill-ok');
-      });
 
-      if (rec.records.length) {
+      if (asList(rec.records).length) {
         const pctClass = (p) =>
           p < 50 ? 'num pct-bad' : p < threshold ? 'num pct-warn' : 'num pct-soft';
-
-        const tableEl = el('table');
-        tableEl.appendChild(el('thead', {}, el('tr', {},
-          ['запись', '%', 'не хватает полей'].map((h) => el('th', {}, h)))));
-        tableEl.appendChild(el('tbody', {}, rec.records.map((r) => el('tr', {
-          style: 'cursor:pointer', title: 'открыть карточку записи',
-          onclick: () => { App.show('data'); App.switchTable(table).then(() => App.openRecord(r.id)); },
-        },
-          el('td', {}, el('b', {}, short(r.name ?? r.id, 34)),
-            el('span', { class: 'muted tiny' }, ` · id ${r.id}`)),
-          el('td', { class: pctClass(r.pct) }, fmtNum(r.pct, 1)),
-          el('td', { class: 'wrap-cell' },
-            (r.missing_labels || r.missing).map((m) =>
-              el('span', { class: 'chip miss' }, m)))))));
-
+        const rows = rec.records.map((r) => ({
+          _cls: 'row-click', _id: r.id,
+          запись: short(r.name ?? r.id, 34), id: r.id, pct: r.pct,
+          missing: (asList(r.missing_labels).length ? r.missing_labels : asList(r.missing)),
+        }));
         const yellowCount = (rec.incomplete ?? rec.records.length) - rec.below;
         $('cRecords').replaceChildren(
           el('div', { class: 'tiny muted', style: 'margin-bottom:8px' },
             `Показаны ${NUM.format(rec.records.length)} из ${NUM.format(rec.incomplete ?? rec.records.length)} записей с пропусками ` +
             `— включая ${NUM.format(rec.below)} ниже ${threshold}% и ${NUM.format(yellowCount)} «жёлтых» (${threshold}–99%). ` +
-            `Самые пустые первыми. Клик — карточка записи.`),
-          el('div', { class: 'table-wrap', style: 'max-height:430px' }, tableEl));
+            'Самые пустые первыми. Клик — карточка записи.'),
+          el('div', { class: 'table-wrap', style: 'max-height:430px' }, (() => {
+            const t = el('table');
+            t.appendChild(el('thead', {}, el('tr', {},
+              ['запись', '%', 'не хватает полей'].map((h) => el('th', {}, h)))));
+            t.appendChild(el('tbody', {}, rows.map((r) => el('tr', {
+              class: 'row-click', tabindex: '0', title: 'открыть карточку записи',
+              onclick: () => { App.switchTable(table).then(() => App.openRecord(r._id)); },
+              onkeydown: (e) => { if (e.key === 'Enter') App.switchTable(table).then(() => App.openRecord(r._id)); },
+            },
+              el('td', {}, el('b', {}, r.запись), el('span', { class: 'muted tiny' }, ` · id ${r.id}`)),
+              el('td', { class: pctClass(r.pct) }, fmtNum(r.pct, 1)),
+              el('td', { class: 'wrap-cell' },
+                r.missing.map((m) => el('span', { class: 'chip miss' }, m)))))));
+            return t;
+          })()));
       } else {
-        $('cRecords').replaceChildren(el('div', { class: 'empty tiny' },
-          `Все записи заполнены не хуже ${threshold}% — отлично.`));
+        $('cRecords').replaceChildren(UI.empty({ icon: '✅',
+          text: `Все записи заполнены не хуже ${threshold}% — отлично.` }));
       }
 
       const gf = $('cGroupField');
@@ -1413,11 +1601,11 @@ const App = {
       const cols = (await api.get('columns', { table })).columns;
       cols.forEach((c) => gf.appendChild(el('option', { value: c.name }, c.label || c.name)));
       const defGroup = cols.find((c) => /housing_complex|developer|group|district/i.test(c.name))?.name
-        || cols[1]?.name || cols[0].name;
+        || cols[1]?.name || (cols[0] || {}).name;
       gf.value = defGroup;
-      App.loadCompletenessGroups();
+      await App.loadCompletenessGroups();
     } catch (e) {
-      $('cFields').replaceChildren(el('div', { class: 'empty tiny' }, e.message));
+      $('cFields').replaceChildren(UI.errorBox(e, () => App.loadCompleteness()));
       toast(e.message, true);
     }
   },
@@ -1426,94 +1614,149 @@ const App = {
     const table = $('cTable').value;
     const groupField = $('cGroupField').value;
     if (!table || !groupField) return;
-    const q = (App.table === table)
-      ? { filters: App.filters.filter((f) => f.field), match: $('filterMatch').value } : {};
-    try {
-      const r = await api.get('completeness_groups', { table, group_field: groupField, q });
-      if (!r.groups.length) {
-        $('cGroups').replaceChildren(el('div', { class: 'empty tiny' },
-          'Групп меньше трёх записей — сравнивать нечего.'));
-        return;
+    await UI.load($('cGroups'), async () => {
+      const q = (App.table === table)
+        ? { filters: App.filters.filter((f) => f.field), match: $('filterMatch').value } : {};
+      const r = await api.get('completeness_groups', { table, group_field: groupField, q },
+        { timeout: 120000 });
+      if (!asList(r.groups).length) {
+        return UI.empty({ icon: '🧩', text: 'Групп меньше трёх записей — сравнивать нечего.' });
       }
       const rows = r.groups.map((g) => ({
         группа: g.group ?? '(пусто)', записей: g.records,
         'средняя заполненность, %': g.avg_pct, 'хуже 80%': g.below_80,
-        'чаще всего пустые поля': (g.worst_fields || [])
+        'чаще всего пустые поля': asList(g.worst_fields)
           .map((f) => {
             const info = (App.columns || []).find((x) => x.name === f);
             return (info && info.label) || f;
           }).join(', '),
       }));
-      $('cGroups').replaceChildren(
+      return [
         barList(r.groups.slice(0, 25).map((g) => ({
           label: g.group ?? '(пусто)', value: g.avg_pct, digits: 1,
+          tone: g.avg_pct < 50 ? 'crit' : g.avg_pct < 90 ? 'warn' : 'ok',
         }))),
         el('div', { style: 'height:12px' }),
-        renderTable(Object.keys(rows[0]), rows));
-    } catch (e) { $('cGroups').textContent = e.message; }
+        renderTable(Object.keys(rows[0]), rows),
+      ];
+    }, { kind: 'chart', rows: 5 }).catch(() => null);
   },
 
+  async loadCompletenessHistory(table) {
+    const box = $('cHistory');
+    if (!box || !table) return;
+    await UI.load(box, async () => {
+      const r = await api.get('completeness_history', { table, limit: 30, runs: 10 });
+      const points = asList(r.points);
+      const trend = asObj(r.trend).trend;
+      const out = [];
+      if (r.reason) {
+        // Сбой чтения и честная пустота («запусков не было», «источник не
+        // найден») — разные беды: первую нельзя прятать под «всё пусто», а
+        // вторую нельзя выкрикивать как «не удалось прочитать».
+        if (r.reason_kind === 'empty') {
+          out.push(el('div', { class: 'tiny muted' }, r.reason));
+        } else {
+          out.push(el('div', { class: 'tiny warn' },
+            'Историю заполненности не удалось прочитать: ' + r.reason));
+        }
+      }
+      if (points.length >= 2) {
+        out.push(lineChart('заполненность, %',
+          points.map((p) => `#${p.run_id} ${short(p.ts || '', 16)}`),
+          [{ name: 'заполненность, %', values: points.map((p) => p.overall_pct) }]));
+        const last = points[points.length - 1], prev = points[points.length - 2];
+        if (last.overall_pct !== null && last.overall_pct !== undefined &&
+            prev.overall_pct !== null && prev.overall_pct !== undefined) {
+          const d = last.overall_pct - prev.overall_pct;
+          out.push(el('div', { class: 'tiny ' + (d < -1 ? 'warn' : d > 1 ? 'ok' : 'muted') },
+            `С прошлого запуска: ${d >= 0 ? '+' : ''}${fmtNum(d, 1)} п.п. ` +
+            `(прошлый профиль — #${prev.run_id}, текущий — #${last.run_id})`));
+        }
+      } else if (points.length === 1) {
+        out.push(el('div', { class: 'tiny muted' },
+          `Точка одна (#${points[0].run_id}, ${fmtNum(points[0].overall_pct, 1)}%). ` +
+          'Для тренда нужен хотя бы второй сбор.'));
+      } else if (!r.reason) {
+        out.push(el('div', { class: 'tiny muted' },
+          'Запусков с историей ещё не было — ряд начнёт наполняться со следующего сбора.'));
+      }
+      if (asList(trend).length) {
+        out.push(el('div', { class: 'tiny muted', style: 'margin-top:10px' },
+          `Просевшие поля за #${r.trend.from_run} → #${r.trend.to_run}:`));
+        out.push(barList(asList(trend).map((t) => ({
+          label: `${t.field} (${fmtNum(t.from, 0)}→${fmtNum(t.to, 0)}%)`,
+          value: t.to, digits: 1, tone: t.to < 50 ? 'crit' : 'warn',
+        }))));
+      }
+      return out;
+    }, { kind: 'chart', rows: 4 }).catch(() => null);
+  },
+
+  /* ── сквозные проверки ────────────────────────────────────────────────── */
   async loadChecks() {
-    $('checksVerdict').replaceChildren(el('div', { class: 'card muted tiny' }, 'проверяю…'));
-    try {
-      const r = await api.get('crosschecks');
-      const [state, text] = r.verdict;
+    await UI.load($('checksVerdict'), async () => {
+      const r = await api.get('crosschecks', {}, { timeout: 120000 });
+      const [state, text] = asList(r.verdict);
       const pill = { critical: 'crit', warning: 'warn', ok: 'ok' }[state] || 'info';
-      $('checksVerdict').replaceChildren(el('div', { class: 'card' },
+      const counts = asObj(r.counts);
+      $('badgeChecks').textContent = counts.critical || '';
+      return el('div', { class: 'card' },
         el('div', { class: 'row tight' },
           el('span', { class: 'pill ' + pill },
             state === 'ok' ? 'всё сходится' : state === 'warning' ? 'есть замечания' : 'есть поломки'),
           el('span', {}, text)),
         el('div', { class: 'row tight', style: 'margin-top:10px' },
-          el('span', { class: 'pill crit' }, `критично: ${r.counts.critical}`),
-          el('span', { class: 'pill warn' }, `предупреждений: ${r.counts.warning}`),
-          el('span', { class: 'pill info' }, `справочно: ${r.counts.info}`))));
+          el('span', { class: 'pill crit' }, `критично: ${counts.critical}`),
+          el('span', { class: 'pill warn' }, `предупреждений: ${counts.warning}`),
+          el('span', { class: 'pill info' }, `справочно: ${counts.info}`)));
+    }, { kind: 'rows', rows: 2 }).catch(() => null);
 
+    await UI.load($('checksList'), async () => {
+      const r = await api.get('crosschecks', {}, { timeout: 120000 });
       const bySeverity = { critical: 'crit', warning: 'warn', info: 'info' };
-      $('checksList').replaceChildren(el('div', { class: 'card' },
-        el('h3', {}, 'Результаты'),
-        ...(r.issues.length ? r.issues.map((i) => el('div', {
-          style: 'padding:10px 0;border-bottom:1px solid var(--line)',
-        },
-          el('div', { class: 'row tight' },
-            el('span', { class: 'pill ' + bySeverity[i.level] },
-              i.level === 'critical' ? 'критично' : i.level === 'warning' ? 'внимание' : 'инфо'),
-            el('span', { class: 'pill info' }, i.area),
-            el('b', {}, i.title)),
-          i.detail ? el('div', { class: 'tiny muted', style: 'margin-top:4px' }, i.detail) : null,
-          i.advice ? el('div', {
-            class: 'tiny', style: 'margin-top:6px;white-space:pre-wrap;color:#9dc0ff',
-          }, '→ ' + i.advice) : null))
-          : [el('div', { class: 'empty' }, 'Замечаний нет.')])));
+      const issues = asList(r.issues);
+      const nodes = issues.map((i) => el('div', {
+        style: 'padding:10px 0;border-bottom:1px solid var(--line)',
+      },
+        el('div', { class: 'row tight' },
+          el('span', { class: 'pill ' + (bySeverity[i.level] || 'info') },
+            i.level === 'critical' ? 'критично' : i.level === 'warning' ? 'внимание' : 'инфо'),
+          i.area ? el('span', { class: 'pill info' }, i.area) : null,
+          el('b', {}, i.title || '')),
+        i.detail ? el('div', { class: 'tiny muted', style: 'margin-top:4px' }, i.detail) : null,
+        i.advice ? el('div', { class: 'tiny advice', style: 'margin-top:6px' }, '→ ' + i.advice) : null));
+      if (!nodes.length) nodes.push(UI.empty({ icon: '✅', text: 'Замечаний нет.' }));
+      return el('div', { class: 'card' }, el('h3', {}, 'Результаты'), ...nodes);
+    }, { kind: 'rows', rows: 4 }).catch(() => null);
 
-      $('checksRelations').replaceChildren(...(r.relations.length
-        ? r.relations.map((rel) => el('div', { class: 'row tight', style: 'padding:4px 0' },
-          el('span', { class: 'mono' }, `${rel.child}.${rel.child_field}`),
-          el('span', { class: 'muted' }, '→'),
-          el('span', { class: 'mono' }, `${rel.parent}.${rel.parent_field}`),
-          el('span', { class: 'pill info' }, rel.source)))
-        : [el('div', { class: 'tiny muted' }, 'Связей между таблицами не найдено.')]));
-
-      const bad = r.counts.critical;
-      $('badgeChecks').textContent = bad || '';
-    } catch (e) {
-      $('checksVerdict').replaceChildren(el('div', { class: 'card empty' }, e.message));
-      $('checksList').replaceChildren();
-    }
+    await UI.load($('checksRelations'), async () => {
+      const r = await api.get('crosschecks', {}, { timeout: 120000 });
+      if (!asList(r.relations).length) {
+        return el('div', { class: 'tiny muted' }, 'Связей между таблицами не найдено.');
+      }
+      return r.relations.map((rel) => el('div', { class: 'row tight', style: 'padding:4px 0' },
+        el('span', { class: 'mono' }, `${rel.child}.${rel.child_field}`),
+        el('span', { class: 'muted' }, '→'),
+        el('span', { class: 'mono' }, `${rel.parent}.${rel.parent_field}`),
+        el('span', { class: 'pill info' }, rel.source)));
+    }, { kind: 'rows', rows: 2 }).catch(() => null);
   },
 
+  /* ── изменения ────────────────────────────────────────────────────────── */
   async loadChanges() {
-    try {
-      const res = await api.get('query', {
-        table: 'comparison_vs_previous', q: { page_size: 500 },
-      });
-      App.changes = res.rows;
-      App.renderChanges();
-    } catch (e) {
-      $('changesBox').replaceChildren(el('div', { class: 'card empty' },
-        el('span', { class: 'big' }, '🔄'),
-        'Таблица сравнения появится после второго запуска сбора.'));
-    }
+    await UI.load($('changesBox'), async () => {
+      try {
+        const res = await api.get('query', { table: 'comparison_vs_previous', q: { page_size: 500 } },
+          { timeout: 90000 });
+        App.changes = res.rows;
+        App.renderChanges();
+        return null;
+      } catch (e) {
+        return el('div', { class: 'card' }, UI.empty({ icon: '🔄',
+          text: 'Таблица сравнения появится после второго запуска сбора.' }));
+      }
+    }, { kind: 'table', rows: 6 }).catch(() => null);
   },
 
   renderChanges() {
@@ -1529,42 +1772,50 @@ const App = {
     const cols = Object.keys(App.changes[0] || {}).filter((c) => !c.startsWith('_'));
     $('changesBox').replaceChildren(el('div', { class: 'card' },
       el('h3', {}, `Показано ${rows.length} из ${App.changes.length}`),
-      rows.length ? renderTable(cols, rows) : el('div', { class: 'empty' }, 'Ничего не подходит под фильтр.')));
+      rows.length ? renderTable(cols, rows)
+        : UI.empty({ icon: '🔍', text: 'Ничего не подходит под фильтр.' })));
   },
 
+  /* ── мои правки ───────────────────────────────────────────────────────── */
   async loadEdits() {
-    try {
-      const r = await api.get('edits');
-      const box = $('editsBox');
-      if (!r.items.length) {
-        box.replaceChildren(el('div', { class: 'card empty' }, el('span', { class: 'big' }, '✏️'),
-          'Правок пока нет. Откройте «Данные» и измените ячейку двойным кликом.'));
-        return;
+    await UI.load($('editsBox'), async () => {
+      const r = await api.get('edits', {}, { timeout: 60000 });
+      if (!asList(r.items).length) {
+        return el('div', { class: 'card' }, UI.empty({ icon: '✏️',
+          text: 'Правок пока нет. Откройте «Данные» и измените ячейку двойным кликом.',
+          actionLabel: 'К таблице', onAction: () => Router.go('data') }));
       }
       const table = el('table');
       table.appendChild(el('thead', {}, el('tr', {},
         ['таблица', 'запись', 'поле', 'было', 'стало', 'когда', ''].map((h) => el('th', {}, h)))));
       table.appendChild(el('tbody', {}, r.items.map((e) => el('tr', {},
         el('td', {}, e.source),
-        el('td', {}, el('a', { style: 'cursor:pointer;color:var(--accent)',
-          onclick: () => { App.show('data'); App.switchTable(e.source).then(() => App.openRecord(e.record_id)); } }, e.record_id)),
+        el('td', {}, el('a', { href: Router.href('data', e.source), class: 'link',
+          onclick: (ev) => { ev.preventDefault(); Router.go('data', e.source); App.switchTable(e.source).then(() => App.openRecord(e.record_id)); } }, e.record_id)),
         el('td', {}, e.field),
         el('td', { class: 'muted' }, short(e.old_value, 30)),
         el('td', {}, short(e.new_value, 30)),
-        el('td', { class: 'muted tiny' }, (e.ts || '').replace('T', ' ')),
+        el('td', { class: 'muted tiny' }, fmtTime(e.ts)),
         el('td', {}, el('button', {
-          class: 'sm ghost', title: 'отменить',
+          class: 'sm ghost', type: 'button', title: 'отменить правку',
           onclick: async () => { await api.post('edit_revert', { edit_id: e.id }); toast('Правка отменена'); App.loadEdits(); App.loadMeta(); },
         }, '↺'))))));
-      box.replaceChildren(el('div', { class: 'card' },
-        el('h3', {}, `Активных правок: ${r.items.length}`), el('div', { class: 'table-wrap' }, table)));
-    } catch (e) { toast(e.message, true); }
+      return el('div', { class: 'card' },
+        el('h3', {}, `Активных правок: ${r.items.length}`), el('div', { class: 'table-wrap' }, table));
+    }, { kind: 'table', rows: 6 }).catch(() => null);
+  },
+
+  /* ── запуски (Сбор) ───────────────────────────────────────────────────── */
+  async openCollect() {
+    App.initCollect();
+    await App.loadRunsHistory();
   },
 
   initCollect() {
-    const t = App.meta?.token || {};
+    const t = asObj(App.meta && App.meta.token);
     const cls = { ok: 'ok', soon: 'warn', expired: 'crit', missing: 'crit' }[t.state] || 'info';
     $('tokenPill').replaceChildren(el('span', { class: 'pill ' + cls }, t.text || '—'));
+    App.renderStreamState();
     App.pollRun();
   },
 
@@ -1579,51 +1830,192 @@ const App = {
     } catch (e) { toast(e.message, true); }
   },
 
-  async startRun() {
-    const only = [...$('runOnly').selectedOptions].map((o) => o.value);
+  async startRun(body = {}) {
+    const only = asList(body.only).length ? body.only
+      : [...$('runOnly').selectedOptions].map((o) => o.value);
     try {
-      const r = await api.post('run_start', {
-        only, excel: $('runExcel').checked, no_anomalies: $('runNoAnom').checked,
-        concurrency: $('runConc').value || null,
-      });
-      if (!r.ok) { toast(r.error, true); return; }
+      const r = await api.softPost('run_start', {
+        only,
+        excel: body.only ? false : $('runExcel').checked,
+        no_anomalies: body.only ? false : $('runNoAnom').checked,
+        concurrency: body.only ? null : ($('runConc').value || null),
+      }, { timeout: 60000 });
+      if (!r.ok) { toast(r.error || 'Не удалось запустить сбор', true); return; }
       App.runSince = 0;
       $('runLog').textContent = '';
       toast('Сбор запущен');
+      Router.go('collect');
       App.pollRun();
     } catch (e) { toast(e.message, true); }
   },
 
   async stopRun() {
-    try { await api.post('run_stop'); } catch (e) { toast(e.message, true); }
+    try { await api.post('run_stop'); toast('Остановка запрошена'); }
+    catch (e) { toast(e.message, true); }
   },
 
   async pollRun() {
     clearTimeout(App.runTimer);
+    /* при живом SSE-канале крутим реже: лента событий и так подсвечивается */
+    const period = App.stream.connected ? 2500 : 900;
     try {
-      const s = await api.get('run', { since: App.runSince });
-      if (s.lines.length) {
-        const log = $('runLog');
-        const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-        if (log.textContent === 'Сбор ещё не запускался.') log.textContent = '';
-        log.textContent += (log.textContent ? '\n' : '') + s.lines.map((l) => l.text).join('\n');
-        App.runSince = s.next;
-        if (atBottom) log.scrollTop = log.scrollHeight;
-      }
-      $('btnRun').disabled = s.running;
+      const s = await api.get('run', { since: App.runSince }, { timeout: 30000 });
+      App.appendRunLog(asList(s.lines));
+      if (asList(s.lines).length) App.runSince = s.next;
+      $('btnRun').disabled = !!s.running;
       $('btnStop').disabled = !s.running;
       $('runState').textContent = s.running
-        ? `идёт с ${(s.started_at || '').replace('T', ' ')}`
-        : (s.finished_at ? `завершено в ${s.finished_at.replace('T', ' ')} (код ${s.exit_code})` : '');
-      if (s.running) App.runTimer = setTimeout(() => App.pollRun(), 900);
-      else if (s.finished_at) { await App.loadMeta(); }
-    } catch (e) { /* сервер мог перезапуститься */ }
+        ? `идёт с ${fmtTime(s.started_at)}`
+        : (s.finished_at ? `завершено в ${fmtTime(s.finished_at)} (код ${s.exit_code})` : '');
+      if (s.running) App.runTimer = setTimeout(() => App.pollRun(), period);
+      else if (s.finished_at) { await App.loadMeta(); App.loadRunsHistory(); }
+    } catch (e) {
+      $('runState').textContent = 'нет связи с сервером — повторяю';
+      App.runTimer = setTimeout(() => App.pollRun(), 4000);
+    }
+  },
+
+  appendRunLog(lines) {
+    if (!lines.length) return;
+    const log = $('runLog');
+    if (!log) return;
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    if (log.textContent === 'Сбор ещё не запускался.') log.textContent = '';
+    log.textContent += (log.textContent ? '\n' : '') + lines.map((l) => l.text).join('\n');
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  },
+
+  async loadRunsHistory() {
+    await UI.load($('runsBox'), async () => {
+      const r = await api.get('runs', {}, { timeout: 60000 });
+      const runs = asList(r.runs);
+      if (r.reason) {
+        return UI.empty({ icon: '⚠️',
+          text: 'Историю запусков не удалось прочитать: ' + r.reason });
+      }
+      if (!runs.length) {
+        return UI.empty({ icon: '📡', text: 'Запусков ещё не было.' });
+      }
+      return renderTable(['№', 'начат', 'записей', 'ЖК', 'полнота, %', 'изменений', 'сек', 'код'],
+        runs.slice(-30).reverse().map((r) => ({
+          '№': r.run_id, 'начат': fmtTime(r.started_at).slice(5, 16), 'записей': r.apartments_count,
+          'ЖК': r.hc_count, 'полнота, %': r.coverage_pct, 'изменений': r.changes_total,
+          'сек': r.duration_sec, 'код': r.exit_code ?? 0,
+        })), { classes: {} });
+    }, { kind: 'table', rows: 5 }).catch(() => null);
+  },
+
+  /* ── SSE: живой канал (/api/stream). Сервер шлёт feed:update, mail:new,
+        task:status_changed; события сбора (run:line/run:state) появятся,
+        когда бэкенд начнёт их публиковать — слушатели уже готовы. ────────── */
+  connectStream() {
+    if (!('EventSource' in window) || App.stream.es) return;
+    let es;
+    try { es = new EventSource('/api/stream'); }
+    catch (e) { App.renderStreamState('off'); return; }
+    App.stream.es = es;
+    es.onopen = () => { App.stream.connected = true; App.stream.tries = 0; App.renderStreamState(); };
+    es.onerror = () => {
+      App.stream.connected = false;
+      App.stream.tries += 1;
+      App.renderStreamState('err');
+      if (App.stream.tries > 6 && es) { es.close(); App.stream.es = null; App.renderStreamState('off'); }
+    };
+    ['feed:update', 'mail:new', 'mail:connected', 'task:status_changed',
+      'run:line', 'run:state',
+      'scan:start', 'scan:source', 'scan:done', 'scan:stopped',
+      'scan:error'].forEach((type) =>
+      es.addEventListener(type, (ev) => App.onStreamEvent(type, ev)));
+    es.onmessage = (ev) => App.onStreamEvent('message', ev);
+  },
+
+  onStreamEvent(type, ev) {
+    let payload = {};
+    try { payload = JSON.parse(ev.data || '{}'); } catch (e) { return; }
+    const data = asObj(payload.data);
+    if (ev.lastEventId) App.stream.lastId = ev.lastEventId;
+    if (type === 'feed:update') {
+      const changes = asList(data.changes);
+      const removed = asList(data.removed);
+      const unreadable = asList(data.unreadable);
+      changes.forEach((c) => App.appendRunLog([{
+        text: `📡 лента: ${c.source} — ${c.before} → ${c.after} (Δ ${c.delta > 0 ? '+' : ''}${c.delta})`,
+      }]));
+      // «изменений нет» и «мы ничего не проверили» — разные вещи: молча
+      // проглотить пропажу или сбой чтения нельзя.
+      removed.forEach((s) => App.appendRunLog([{
+        text: `⚠️ лента: источник «${s}» больше не отслеживается — его убрали из списка.`,
+      }]));
+      unreadable.forEach((s) => App.appendRunLog([{
+        text: `⚠️ лента: ${s} — число записей не проверено, изменение могло пройти незамеченным.`,
+      }]));
+      if (changes.length) {
+        $('feedPill')?.replaceChildren(el('span', { class: 'pill ok' },
+          `лента: ${changes.map((c) => c.source).join(', ').slice(0, 60)}`));
+      } else if (removed.length || unreadable.length) {
+        const what = removed.length ? 'источник пропал' : 'не удалось прочитать';
+        $('feedPill')?.replaceChildren(el('span', { class: 'pill warn' },
+          `лента: ${what} (${(removed[0] || unreadable[0] || '').slice(0, 40)})`));
+      }
+    } else if (type === 'run:line') {
+      App.appendRunLog([{ text: String(data.text ?? '') }]);
+    } else if (type.startsWith('scan:')) {
+      /* Потоковый сканер источников: события приходят сюда, а раздел
+         «Сканер источников» рисует по ним карточки. Если раздел не открыт,
+         события всё равно не теряются — он подхватит их опросом. */
+      if (window.SourceScan) SourceScan.onStream(type, data);
+    } else if (type === 'run:state') {
+      $('runState').textContent = data.running ? `идёт (SSE)` : (data.finished_at ? `завершено (SSE)` : '');
+      if (!data.running) { App.loadMeta(); }
+    }
+  },
+
+  renderStreamState(force) {
+    const pill = $('livePill');
+    if (!pill) return;
+    const state = force || (App.stream.connected ? 'on' : 'off');
+    const map = {
+      on: ['ok', 'живой канал (SSE)'],
+      off: ['info', 'опрос каждые 0,9 с'],
+      err: ['warn', 'SSE переподключается'],
+    };
+    const [cls, text] = map[state] || map.off;
+    pill.replaceChildren(el('span', { class: 'pill ' + cls }, text));
+    pill.title = state === 'on'
+      ? 'Соединение с /api/stream открыто: лента изменений источников приходит сама.'
+      : 'Живого канала нет — журнал сбора опрашивается по таймеру.';
+  },
+
+  /* ── источники ────────────────────────────────────────────────────────── */
+  async openWizard(parts) {
+    if (parts[0] === 'edit') {
+      await Wizard.editFile(decodeURIComponent(parts[1] || ''));
+      return;
+    }
+    Wizard.boot(parts[0]);
+  },
+
+  async openSources() {
+    Wizard.stopPolling();
+    Wizard.setListVisible(true);
+    await App.loadSources();
   },
 
   async loadSources() {
-    try {
-      const r = await api.get('sources');
-      $('sourceList').replaceChildren(...(r.items.length ? r.items.map((s) => el('div', {
+    await UI.load($('sourceList'), async () => {
+      const r = await api.get('sources', {}, { timeout: 60000 });
+      const items = asList(r.items);
+      if (!items.length) {
+        return UI.empty({
+          icon: '🔌',
+          title: 'Источников нет',
+          text: r.hint || 'Ни одного *.json в папках источников.',
+          actionLabel: 'Открыть мастер источника',
+          onAction: () => Wizard.openNew(),
+          hint: `Redcat: ${r.dir || '—'} · внешние: ${r.dir_ext || '—'}`,
+        });
+      }
+      return items.map((s) => el('div', {
         style: 'padding:9px 0;border-bottom:1px solid var(--line)',
       },
         el('div', { class: 'row tight' },
@@ -1632,183 +2024,31 @@ const App = {
           s.external ? el('span', { class: 'pill warn' }, 'внешний') : null,
           s.has_cross_check ? el('span', { class: 'pill ok' }, 'сверка настроена') : null,
           el('div', { class: 'spacer' }),
-          el('button', { class: 'sm', onclick: () => App.editSource(s.file, s.external) }, 'Правка'),
-          el('button', { class: 'sm', onclick: () => App.runOne(s.key) }, '▶ Собрать только его'),
+          el('a', { class: 'sm', href: Router.href('wizard', 'edit', s.file) }, 'Править'),
+          el('button', { class: 'sm', type: 'button', onclick: () => App.runOne(s.key) }, '▶ Собрать только его'),
           el('button', {
-            class: 'sm danger',
-            onclick: async () => {
-              if (!confirm(`Удалить файл ${s.file}?`)) return;
-              await api.post('source_delete', { file: s.file }); toast('Удалено'); App.loadSources();
-            },
+            class: 'sm danger', type: 'button',
+            onclick: () => App.deleteSource(s.file),
           }, 'Удалить')),
-        el('div', { class: 'tiny muted mono' }, short(s.url, 130))))
-        : [el('div', { class: 'empty' },
-            r.hint || 'Источников нет.',
-            r.hint ? el('div', { class: 'tiny muted', style: 'margin-top:8px' },
-              `Redcat: ${r.dir}`) : null,
-            r.hint ? el('div', { class: 'tiny muted' },
-              `Внешние: ${r.dir_ext}`) : null)]));
-    } catch (e) { toast(e.message, true); }
+        el('div', { class: 'tiny muted mono' }, short(s.url, 130))));
+    }, { kind: 'table', rows: 5 }).catch(() => null);
   },
 
-  async editSource(file, external) {
+  async deleteSource(file) {
+    const ok = await UI.confirm(
+      `Удалить файл источника ${file}? Данные, собранные по нему, останутся в базе.`,
+      { title: 'Удаление источника', confirmLabel: 'Удалить', danger: true });
+    if (!ok) return;
     try {
-      const r = await api.get('source', { file });
-      $('sourceFile').value = r.file;
-      $('sourceEditor').value = r.content;
-      $('sourceExternal').checked = !!r.external;
-      $('sourceEditorCard').style.display = 'block';
-      $('sourceEditorCard').scrollIntoView({ behavior: 'smooth' });
-    } catch (e) { toast(e.message, true); }
-  },
-
-  newSource(external) {
-    $('sourceFile').value = external ? 'external_new.json' : 'new_source.json';
-    $('sourceExternal').checked = !!external;
-    const spec = {
-      key: external ? 'external_new' : 'new_source',
-      title: external ? 'Новый внешний источник' : 'Новый источник',
-      url: 'https://example.com/catalog?region={region_id}',
-      id_field: 'id',
-      name_field: 'title',
-      numeric_fields: [],
-      group_fields: [],
-      track_fields: [],
-    };
-    if (external) {
-      spec.external = true;
-      spec.fetch_mode = 'http';
-      spec.cross_check = {
-        with_table: "apartments",
-        on_left: "complex_name",
-        on_right: "housing_complex_name",
-        metrics: { price: "price" },
-        agg: "median",
-        normalize_key: true,
-        min_group_size: 10,
-        thresholds: { ok: 10, warn: 20 },
-      };
-    }
-    $('sourceEditor').value = JSON.stringify(spec, null, 2);
-    $('sourceEditorCard').style.display = 'block';
-  },
-
-  async saveSourceRaw() {
-    try {
-      await api.post('source_save_raw', {
-        file: $('sourceFile').value,
-        content: $('sourceEditor').value,
-        external: $('sourceExternal').checked,
-      });
-      toast('Источник сохранён');
+      await api.post('source_delete', { file });
+      toast('Удалено');
       App.loadSources(); App.loadMeta();
-    } catch (e) { toast('Ошибка: ' + e.message, true); }
+    } catch (e) { toast(e.message, true); }
   },
 
   async runOne(key) {
-    App.show('collect');
-    try {
-      const r = await api.post('run_start', { only: [key] });
-      if (!r.ok) { toast(r.error, true); return; }
-      App.runSince = 0; $('runLog').textContent = ''; App.pollRun();
-    } catch (e) { toast(e.message, true); }
-  },
-
-  async probe() {
-    const box = $('probeResult');
-    box.replaceChildren(el('div', { class: 'muted tiny', style: 'margin-top:10px' }, 'пробую…'));
-    try {
-      const r = await api.post('probe', {
-        url: $('probeUrl').value,
-        key: $('probeKey').value,
-        pagination_style: $('probeStyle').value,
-        fetch_mode: $('probeMode').value,
-        browser_wait_for: $('probeWaitFor').value,
-        browser_wait_ms: parseInt($('probeWaitMs').value || '0', 10),
-      });
-      if (!r.ok && r.error) {
-        box.replaceChildren(el('div', { class: 'card', style: 'margin-top:11px' },
-          el('div', { class: 'pill crit' }, `Ошибка`),
-          el('pre', { class: 'log', style: 'margin-top:9px' }, r.error + '\n\n' + (r.preview || ''))));
-        return;
-      }
-      const suggestion = JSON.stringify(r.suggestion, null, 2);
-      const children = [
-        el('div', { class: 'row tight' },
-          el('span', { class: 'pill ' + (r.ok ? 'ok' : 'warn') }, `HTTP ${r.status ?? '—'}`),
-          el('span', { class: 'muted tiny' }, `${r.ms} мс`)),
-        App._renderValidation(r.validation),
-        el('h3', { style: 'margin-top:11px' }, 'Предлагаемое описание источника'),
-        el('textarea', { rows: 12, id: 'probeSpec' }, suggestion),
-        el('div', { class: 'row', style: 'margin-top:8px' },
-          el('button', {
-            class: 'primary',
-            onclick: async () => {
-              try {
-                const spec = JSON.parse($('probeSpec').value);
-                const isExternal = $('probeExternal').checked;
-                if (isExternal) spec.external = true;
-                await api.post('source_save', { spec, external: isExternal });
-                toast('Источник добавлен');
-                App.loadSources(); App.loadMeta();
-              } catch (e) { toast(e.message, true); }
-            },
-          }, 'Сохранить как источник'),
-          el('button', {
-            onclick: async () => {
-              try {
-                const spec = JSON.parse($('probeSpec').value);
-                const v = await api.post('probe_spec', { spec, url: spec.url });
-                box.appendChild(App._renderValidation(v.validation));
-              } catch (e) { toast(e.message, true); }
-            },
-          }, 'Проверить spec заново')),
-        el('h3', { style: 'margin-top:13px' }, 'Ответ (фрагмент)'),
-        el('pre', { class: 'log' }, r.preview),
-      ];
-      box.replaceChildren(el('div', { style: 'margin-top:11px' }, ...children));
-    } catch (e) { box.replaceChildren(el('div', { class: 'card' }, e.message)); }
-  },
-
-  _renderValidation(v) {
-    if (!v) return el('div');
-    const rows = [];
-    if (v.warnings && v.warnings.length) {
-      for (const w of v.warnings) {
-        const cls = w.level === 'critical' ? 'crit' : 'warn';
-        rows.push(el('div', { style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
-          el('div', { class: 'row tight' },
-            el('span', { class: 'pill ' + cls },
-              w.level === 'critical' ? 'критично' : 'внимание'),
-            el('span', { class: 'mono tiny muted' }, w.field || '')),
-          el('div', {}, w.message || ''),
-          w.advice ? el('div', { class: 'tiny', style: 'color:#9dc0ff;margin-top:3px' },
-            '→ ' + w.advice) : null));
-      }
-    }
-    if (v.checks && v.checks.length) {
-      for (const c of v.checks) {
-        rows.push(el('div', { style: 'padding:3px 0;font-size:11.5px;color:var(--muted)' },
-          el('span', { class: 'pill ok' }, '✓'), ' ',
-          el('span', { class: 'mono' }, c.field || ''), ' — ', c.message || ''));
-      }
-    }
-    const head = el('div', { class: 'row tight', style: 'margin-bottom:8px;flex-wrap:wrap' },
-      el('span', { class: 'pill ' + (v.parse_ok ? 'ok' : 'crit') },
-        v.parse_ok ? 'парсер отработал' : 'парсер не отработал'),
-      v.items_count ? el('span', { class: 'pill info' }, `записей: ${v.items_count}`) : null,
-      v.total_reported ? el('span', { class: 'pill info' }, `total: ${v.total_reported}`) : null,
-      (v.warnings && v.warnings.length)
-        ? el('span', { class: 'pill crit' }, `замечаний: ${v.warnings.length}`) : null);
-    const body = rows.length
-      ? el('div', {}, ...rows)
-      : el('div', { class: 'muted tiny' }, 'Замечаний нет.');
-    return el('div', { class: 'card', style: 'margin-top:11px' }, head, body);
-  },
-
-  async loadExternalList() {
-    await App.loadMeta();
-    App.initExternal();
+    Router.go('collect');
+    await App.startRun({ only: [key] });
   },
 
   onCsvFilePicked(file) {
@@ -1865,10 +2105,10 @@ const App = {
     const mode = $('csvMode').value;
     const btn = $('csvUploadBtn');
     const progress = $('csvUploadProgress');
-    const fill = $('csvProgressFill');
-    const text2 = $('csvProgressText');
+    const fill = $('csvUploadProgressBar');
+    const text2 = $('csvUploadProgressText');
     btn.disabled = true;
-    progress.style.display = 'block';
+    progress.hidden = false;
     fill.style.width = '0%';
     text2.textContent = 'читаю файл…';
     try {
@@ -1880,56 +2120,75 @@ const App = {
       const BATCH = 1000;
       const total = Math.max(1, Math.ceil(dataRows.length / BATCH));
       let insertedSoFar = 0;
+      let last = null;
       for (let seq = 0; seq < total; seq++) {
         const chunk = dataRows.slice(seq * BATCH, (seq + 1) * BATCH);
         const body = { table, mode, seq, total, rows: chunk };
         if (seq === 0) body.columns = header;
-        const r = await api.post('upload_csv', body);
+        const r = await api.post('upload_csv', body, { timeout: 120000 });
         insertedSoFar = r.inserted_so_far;
+        last = r;
         fill.style.width = Math.round(((seq + 1) / total) * 100) + '%';
         text2.textContent = `пачка ${seq + 1} из ${total} — загружено строк: ${insertedSoFar}`;
       }
-      toast(`Готово: «${table}», строк ${insertedSoFar}`);
+      // «Готово» без оговорки возможен только когда загружено что-то и ни
+      // одно значение не потерялось при приведении типов.
+      const lost = last && Number(last.null_cells) > 0 ? last.null_cells : 0;
+      const lostCols = last && last.null_columns
+        ? Object.keys(last.null_columns).slice(0, 3).join(', ') : '';
+      if (last && last.empty) {
+        toast(`Внимание: таблица «${table}» создана ПУСТОЙ — строк данных в файле не было`, true);
+        text2.textContent = 'Таблица создана пустой: строк данных не было.';
+      } else if (lost) {
+        toast(`Загружено ${insertedSoFar} строк, но ${lost} значений стали пустыми`
+          + (lostCols ? ` (колонки: ${lostCols})` : ''), true);
+        text2.textContent = `Готово с потерями: пустых значений после приведения типов — ${lost}.`;
+      } else {
+        toast(`Готово: «${table}», строк ${insertedSoFar}`);
+      }
       $('csvFile').value = '';
       App.csvUpload.file = null;
       await App.loadMeta();
       App.loadSources();
     } catch (e) {
       toast('Ошибка загрузки CSV: ' + e.message, true);
+      text2.textContent = 'Ошибка: ' + e.message;
     } finally {
       btn.disabled = !App.csvUpload.file;
     }
   },
 
-  initExternal() {
-    const list = (App.meta?.external_tables || [])
+  /* ── внешние данные ───────────────────────────────────────────────────── */
+  async openExternal(arg) {
+    await App.initExternal(arg);
+  },
+
+  initExternal(prefer) {
+    const list = asList(App.meta && App.meta.external_tables)
       .filter((t) => t.name !== 'comparison_vs_previous');
     const sel = $('extTable');
     sel.innerHTML = '';
     if (!list.length) {
-      $('extEmpty').style.display = 'block';
-      $('extContent').style.display = 'none';
-      $('extEmpty').replaceChildren(el('div', { class: 'card empty' },
-        el('span', { class: 'big' }, '📦'),
-        'Внешних источников пока нет.',
-        el('div', { class: 'tiny muted', style: 'margin-top:10px' },
-          'Добавьте JSON-описание в папку ',
-          el('code', {}, 'sources_external/'),
-          ' — или нажмите «＋ Новый внешний» на вкладке «Источники». ',
-          'После — запустите сбор: ',
-          el('code', {}, 'python redcat_scraper.py --only <ключ>'),
-          ' либо через вкладку «Сбор».')));
+      $('extEmpty').hidden = false;
+      $('extContent').hidden = true;
+      $('extEmpty').replaceChildren(el('div', { class: 'card' }, UI.empty({
+        icon: '📦',
+        title: 'Внешних источников пока нет',
+        text: 'Создайте источник мастером (шаг «Спека» → включить «внешний») или загрузите CSV на вкладке «Источники». Потом запустите сбор.',
+        actionLabel: 'Открыть мастер источника',
+        onAction: () => { Wizard.openNew(); Router.go('wizard'); },
+      })));
       return;
     }
-    $('extEmpty').style.display = 'none';
-    $('extContent').style.display = '';
+    $('extEmpty').hidden = true;
+    $('extContent').hidden = false;
     list.forEach((t) => sel.appendChild(
-      el('option', { value: t.name },
-        `${t.title || t.name} (${NUM.format(t.rows)})`)));
-    const keep = App.extTable && list.some((t) => t.name === App.extTable)
-      ? App.extTable : list[0].name;
+      el('option', { value: t.name }, `${t.title || t.name} (${NUM.format(t.rows)})`)));
+    const keep = (prefer && list.some((t) => t.name === prefer)) ? prefer
+      : (App.extTable && list.some((t) => t.name === App.extTable) ? App.extTable : list[0].name);
     sel.value = keep;
     App.switchExternal(keep);
+    Router.set('external', keep);
   },
 
   async switchExternal(table) {
@@ -1937,10 +2196,10 @@ const App = {
     App.extTable = table;
     App.crossCheck = null;
     $('extTable').value = table;
-    $('extCrossCheck').replaceChildren(el('div', { class: 'muted tiny' },
-      'Нажмите «⇄ Сверить с Redcat», чтобы построить отчёт.'));
+    $('extCrossCheck').replaceChildren(el('div', { class: 'tiny muted' },
+      'Нажмите «Сверить с Redcat», чтобы построить отчёт.'));
     try {
-      const info = await api.get('columns', { table });
+      const info = await api.get('columns', { table }, { timeout: 60000 });
       App.extColumns = info.columns;
       const cols = info.columns.map((c) => c.name);
       const labelOf = (name) => {
@@ -1948,11 +2207,11 @@ const App = {
         return (info2 && info2.label) || name;
       };
 
-      const res = await api.get('query', { table, q: { page: 1, page_size: 100 } });
+      const res = await api.get('query', { table, q: { page: 1, page_size: 100 } }, { timeout: 90000 });
       const thead = $('extTableEl').querySelector('thead');
       const tbody = $('extTableEl').querySelector('tbody');
       thead.replaceChildren(el('tr', {}, cols.map((c) => el('th', {}, labelOf(c)))));
-      tbody.replaceChildren(...res.rows.map((row) => el('tr', {},
+      tbody.replaceChildren(...asList(res.rows).map((row) => el('tr', {},
         cols.map((c) => {
           const v = row[c];
           return el('td', {
@@ -1963,46 +2222,36 @@ const App = {
       $('extCount').textContent = `${NUM.format(res.total)} строк`;
       $('extPager').replaceChildren(
         el('span', {}, `стр. ${res.page} из ${res.pages}`),
-        el('span', { class: 'muted' }, 'показано'),
-        el('span', {}, `${res.rows.length} из ${NUM.format(res.total)}`));
+        el('span', { class: 'muted' }, `показано ${asList(res.rows).length} из ${NUM.format(res.total)}`));
 
-      try {
-        const prof = await api.get('profile', { table });
-        $('extProfile').replaceChildren(renderTable(
-          ['колонка', 'заполнено, %', 'уникальных'],
-          prof.columns.map((c) => ({
-            колонка: c.label || c.field,
-            'заполнено, %': c.fill_rate,
-            уникальных: c.unique,
-          }))));
-      } catch (e) {
-        $('extProfile').replaceChildren(el('div', { class: 'tiny muted' },
-          'Профиль не посчитался: ' + e.message));
-      }
+      await UI.load($('extProfile'), async () => {
+        const prof = await api.get('profile', { table }, { timeout: 90000 });
+        return renderTable(['колонка', 'заполнено, %', 'уникальных'],
+          asList(prof.columns).map((c) => ({
+            колонка: c.label || c.field, 'заполнено, %': c.fill_rate, уникальных: c.unique,
+          })));
+      }, { kind: 'table', rows: 4 }).catch(() => null);
     } catch (e) {
-      $('extCount').textContent = e.message;
+      $('extCount').textContent = '';
+      $('extTableEl').querySelector('tbody').replaceChildren(
+        el('tr', {}, el('td', { colspan: '1' }, UI.errorBox(e, () => App.switchExternal(table)))));
       toast(e.message, true);
     }
   },
 
-  /* ── СВЕРКА С REDCAT ───────────────────────────────────────────────── */
+  /* ── сверка с Redcat ──────────────────────────────────────────────────── */
   async runCrossCheck() {
     const table = App.extTable;
     if (!table) { toast('Не выбрана внешняя таблица', true); return; }
-    const box = $('extCrossCheck');
-    box.replaceChildren(el('div', { class: 'muted tiny' }, 'считаю…'));
-    try {
-      const r = await api.get('cross_check', { source: table });
+    await UI.load($('extCrossCheck'), async () => {
+      const r = await api.get('cross_check', { source: table }, { timeout: 180000 });
       App.crossCheck = r;
-      box.replaceChildren(App._renderCrossCheck(r));
-    } catch (e) {
-      box.replaceChildren(el('div', { class: 'empty tiny' }, e.message));
-      toast(e.message, true);
-    }
+      return App._renderCrossCheck(r);
+    }, { kind: 'table', rows: 5 }).catch(() => null);
   },
 
   _renderCrossCheck(r) {
-    const s = r.summary;
+    const s = asObj(r.summary);
     const head = el('div', { class: 'row tight', style: 'margin-bottom:11px;flex-wrap:wrap' },
       el('span', { class: 'pill crit' }, `смотреть руками: ${s.critical}`),
       el('span', { class: 'pill warn' }, `внимание: ${s.warn}`),
@@ -2011,30 +2260,33 @@ const App = {
       s.left_only ? el('span', { class: 'pill info' }, `только слева: ${s.left_only}`) : null,
       s.right_only ? el('span', { class: 'pill info' }, `только справа: ${s.right_only}`) : null,
       el('div', { class: 'spacer' }),
-      el('button', { class: 'sm', onclick: () => App.exportCrossCheck('csv') }, '⬇ CSV'),
-      el('button', { class: 'sm', onclick: () => App.exportCrossCheck('json') }, '⬇ JSON'));
+      el('button', { class: 'sm', type: 'button', onclick: () => App.exportCrossCheck('csv') }, '⬇ CSV'),
+      el('button', { class: 'sm', type: 'button', onclick: () => App.exportCrossCheck('json') }, '⬇ JSON'));
 
     const lLabel = r.left_label || r.source || 'внешний';
     const rLabel = r.right_label || r.with_table || 'внутренний';
     const lTag = r.left_external ? 'внешний' : 'внутренний';
     const rTag = r.right_external ? 'внешний' : 'внутренний';
+    const thresholds = asObj(r.thresholds);
     const meta = el('div', { class: 'tiny muted', style: 'margin-bottom:11px' },
       `Сопоставление: «${r.on_left}» (${lLabel}, ${lTag}) ↔ «${r.on_right}» (${rLabel}, ${rTag}), ` +
       `агрегация: ${r.agg}, ` +
-      `порог: до ${r.thresholds.ok}% — сходится, до ${r.thresholds.warn}% — внимание, ` +
-      `выше — смотреть руками. ` +
+      `порог: до ${thresholds.ok}% — сходится, до ${thresholds.warn}% — внимание, ` +
+      'выше — смотреть руками. ' +
       (r.normalize_key ? 'Ключи нормализуются.' : 'Ключи сравниваются как есть.') +
       (r.filter_right ? ` Фильтр справа: ${r.filter_right.field} ${r.filter_right.op} ${r.filter_right.value}.` : ''));
 
     const blocks = [head, meta];
+    const metrics = asObj(r.metrics);
+    const itemsByClass = asObj(r.items_by_class);
 
-    const renderItems = (title, cls, items, clsLabel) => {
+    const renderItems = (cls, items, clsLabel) => {
       if (!items.length) return null;
-      const metricKeys = Object.keys(r.metrics);
+      const metricKeys = Object.keys(metrics);
       const cols = ['название', 'строк слева', 'строк справа'];
       for (const m of metricKeys) {
         cols.push(`левая: ${m}`);
-        cols.push(`правая: ${r.metrics[m]}`);
+        cols.push(`правая: ${metrics[m]}`);
         cols.push('Δ%');
       }
       const rows = items.map((it) => {
@@ -2044,10 +2296,11 @@ const App = {
           'строк справа': it.right_rows,
         };
         for (const m of metricKeys) {
-          const mm = (it.metrics || {})[m] || {};
-          row[`левая: ${m}`] = mm.left;
-          row[`правая: ${r.metrics[m]}`] = mm.right;
-          row['Δ%'] = mm.diff_pct;
+          const mm = asObj(it.metrics);
+          const cell = asObj(mm[m]);
+          row[`левая: ${m}`] = cell.left;
+          row[`правая: ${metrics[m]}`] = cell.right;
+          row['Δ%'] = cell.diff_pct;
         }
         return row;
       });
@@ -2060,24 +2313,23 @@ const App = {
     };
 
     const blocksAdd = [
-      renderItems('Смотреть руками', 'crit', r.items_by_class.critical || [], 'Δ ≥ ' + r.thresholds.warn + '%'),
-      renderItems('Внимание', 'warn', r.items_by_class.warn || [], 'Δ ' + r.thresholds.ok + '–' + r.thresholds.warn + '%'),
-      renderItems('Мало данных', 'info', r.items_by_class.insufficient || [], 'меньше ' + r.min_group_size + ' строк'),
-      renderItems('Только слева', 'info', r.items_by_class.left_only || [], 'есть у источника, нет у соседа'),
-      renderItems('Только справа', 'info', r.items_by_class.right_only || [], 'есть у соседа, нет у источника'),
+      renderItems('crit', asList(itemsByClass.critical), 'Δ ≥ ' + thresholds.warn + '%'),
+      renderItems('warn', asList(itemsByClass.warn), 'Δ ' + thresholds.ok + '–' + thresholds.warn + '%'),
+      renderItems('info', asList(itemsByClass.insufficient), 'меньше ' + r.min_group_size + ' строк'),
+      renderItems('info', asList(itemsByClass.left_only), 'есть у источника, нет у соседа'),
+      renderItems('info', asList(itemsByClass.right_only), 'есть у соседа, нет у источника'),
     ].filter(Boolean);
 
     if (!blocksAdd.length) {
-      blocks.push(el('div', { class: 'card empty tiny' },
-        `Нечего сравнивать: сопоставленных групп нет. Проверьте ключи on_left/on_right и фильтр filter_right.`));
+      blocks.push(el('div', { class: 'card' }, UI.empty({ icon: '⇄',
+        text: 'Нечего сравнивать: сопоставленных групп нет. Проверьте ключи on_left/on_right и фильтр filter_right.' })));
     } else {
       blocks.push(...blocksAdd);
     }
 
-    if ((r.items_by_class.ok || []).length) {
-      const details = el('details', {}, el('summary', {
-        style: 'cursor:pointer;color:var(--muted);padding:4px 0'
-      }, `Сходится (${r.items_by_class.ok.length}) — развернуть`));
+    if (asList(itemsByClass.ok).length) {
+      const details = el('details', { class: 'rc-details' },
+        el('summary', {}, `Сходится (${itemsByClass.ok.length}) — развернуть`));
       details.appendChild(App._renderCrossCheckOkBlock(r));
       blocks.push(details);
     }
@@ -2085,24 +2337,25 @@ const App = {
   },
 
   _renderCrossCheckOkBlock(r) {
-    const metricKeys = Object.keys(r.metrics);
+    const metrics = asObj(r.metrics);
+    const metricKeys = Object.keys(metrics);
     const cols = ['название', 'строк слева', 'строк справа'];
     for (const m of metricKeys) {
       cols.push(`левая: ${m}`);
-      cols.push(`правая: ${r.metrics[m]}`);
+      cols.push(`правая: ${metrics[m]}`);
       cols.push('Δ%');
     }
-    const rows = (r.items_by_class.ok || []).map((it) => {
+    const rows = asList(asObj(r.items_by_class).ok).map((it) => {
       const row = {
         'название': it.display,
         'строк слева': it.left_rows,
         'строк справа': it.right_rows,
       };
       for (const m of metricKeys) {
-        const mm = (it.metrics || {})[m] || {};
-        row[`левая: ${m}`] = mm.left;
-        row[`правая: ${r.metrics[m]}`] = mm.right;
-        row['Δ%'] = mm.diff_pct;
+        const cell = asObj(asObj(it.metrics)[m]);
+        row[`левая: ${m}`] = cell.left;
+        row[`правая: ${metrics[m]}`] = cell.right;
+        row['Δ%'] = cell.diff_pct;
       }
       return row;
     });
@@ -2110,8 +2363,7 @@ const App = {
       renderTable(cols, rows, { max: 60 }));
   },
 
-
-
+  /* ── SQL ──────────────────────────────────────────────────────────────── */
   async initSql() {
     await App.loadSqlDatabases();
     App.loadSqlSchema();
@@ -2119,14 +2371,13 @@ const App = {
 
   async loadSqlDatabases() {
     try {
-      const r = await api.get('sql_databases');
+      const r = await api.get('sql_databases', {}, { timeout: 60000 });
       const sel = $('sqlDb');
       const keep = sel.value;
       sel.innerHTML = '';
-      (r.items || []).forEach((db) => {
+      asList(r.items).forEach((db) => {
         const mb = (db.size / 1024 / 1024).toFixed(1);
-        sel.appendChild(el('option', { value: db.id },
-          `${db.title} · ${mb} МБ`));
+        sel.appendChild(el('option', { value: db.id }, `${db.title} · ${mb} МБ`));
       });
       if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
     } catch (e) {
@@ -2136,52 +2387,45 @@ const App = {
 
   async loadSqlSchema() {
     const dbId = $('sqlDb').value || 'redcat';
-    const box = $('sqlSchema');
-    box.replaceChildren(el('div', { class: 'muted tiny' }, 'загружаю схему…'));
-    let items = [];
-    try {
-      const r = await api.get('sql_schema', { db: dbId });
-      items = r.items || [];
-    } catch (e) {
-      box.replaceChildren(el('div', { class: 'empty tiny' }, e.message));
-      return;
-    }
-    box.replaceChildren();
-    if (!items.length) {
-      box.appendChild(el('div', { class: 'muted tiny' }, 'в базе нет таблиц'));
-      return;
-    }
-    for (const t of items) {
-      const details = el('details', {}, el('summary', {
-        style: 'cursor:pointer;padding:3px 0',
-      }, `${t.name} (${NUM.format(t.rows)})`));
-      (t.schema || []).forEach((c) => details.appendChild(el('div', {
-        class: 'muted mono', style: 'padding-left:12px;cursor:pointer',
-        title: c.type || '',
-        onclick: () => { $('sqlInput').value += c.name; },
-      }, `${c.name} ${c.type || ''}`)));
-      box.appendChild(details);
-    }
-    // Примеры запросов — под выбранную базу.
-    const samples = App.sqlSamplesFor(dbId, items);
-    $('sqlSamples').replaceChildren(...samples.map(([label, sql]) =>
-      el('div', {
-        style: 'padding:4px 0;cursor:pointer;color:var(--accent)',
-        onclick: () => { $('sqlInput').value = sql; },
-      }, label)));
+    await UI.load($('sqlSchema'), async () => {
+      const r = await api.get('sql_schema', { db: dbId }, { timeout: 60000 });
+      const items = asList(r.items);
+      if (!items.length) return el('div', { class: 'muted tiny' }, 'в базе нет таблиц');
+      const nodes = [];
+      for (const t of items) {
+        const details = el('details', { class: 'rc-details' },
+          el('summary', {}, `${t.name} (${NUM.format(t.rows)})`));
+        asList(t.schema).forEach((c) => details.appendChild(el('div', {
+          class: 'muted mono schema-col', tabindex: '0',
+          title: (c.type || '') + ' — вставить в запрос',
+          onclick: () => { $('sqlInput').value += c.name; $('sqlInput').focus(); },
+          onkeydown: (e) => { if (e.key === 'Enter') { $('sqlInput').value += c.name; } },
+        }, `${c.name} ${c.type || ''}`)));
+        nodes.push(details);
+      }
+      const samples = App.sqlSamplesFor(dbId, items);
+      $('sqlSamples').replaceChildren(...samples.map(([label, sql]) =>
+        el('button', {
+          class: 'sample-link', type: 'button',
+          onclick: () => { $('sqlInput').value = sql; $('sqlInput').focus(); },
+        }, label)));
+      return nodes;
+    }, { kind: 'rows', rows: 6 }).catch(() => null);
   },
 
   sqlSamplesFor(dbId, items) {
-    const names = (items || []).map((t) => t.name);
+    const names = asList(items).map((t) => t.name);
     const byDb = {
       redcat: () => {
-        const main = names.includes('apartments') ? 'apartments' : names[0];
+        const main = names.includes('apartments') ? 'apartments' : (names[0] || 'apartments');
         return [
           ['Сколько записей по каждой таблице',
            names.slice(0, 8).map((n) =>
              `SELECT '${n}' AS t, COUNT(*) AS n FROM "${n}"`).join('\nUNION ALL\n')],
           ['Топ значений колонки',
            `SELECT *, COUNT(*) AS n FROM "${main}" GROUP BY 1 ORDER BY n DESC LIMIT 20`],
+          ['Срез 10 000 или полный сбор?',
+           `SELECT run_id, started_at, apartments_count,\n                 CASE WHEN apartments_count >= 40000 THEN 'полный'\n                      WHEN apartments_count < 10500 THEN 'срез 10к'\n                      ELSE 'частичный' END AS verdict\n          FROM runs ORDER BY run_id DESC LIMIT 20`],
         ];
       },
       external: () => [
@@ -2191,16 +2435,17 @@ const App = {
       ],
       studio: () => [
         ['Активные правки по таблицам',
-         `SELECT source, COUNT(*) AS n FROM edits WHERE active=1 GROUP BY source ORDER BY n DESC`],
+         'SELECT source, COUNT(*) AS n FROM edits WHERE active=1 GROUP BY source ORDER BY n DESC'],
         ['Все правки за последние 50',
          `SELECT id, source, record_id, field, old_value, new_value, ts
           FROM edits WHERE active=1 ORDER BY id DESC LIMIT 50`],
         ['Заметки',
-         `SELECT source, record_id, substr(note, 1, 80) AS note, ts FROM notes ORDER BY ts DESC LIMIT 50`],
+         'SELECT source, record_id, substr(note, 1, 80) AS note, ts FROM notes ORDER BY ts DESC LIMIT 50'],
         ['Теги',
-         `SELECT tag, COUNT(*) AS n FROM tags GROUP BY tag ORDER BY n DESC`],
+         'SELECT tag, COUNT(*) AS n FROM tags GROUP BY tag ORDER BY n DESC'],
         ['Обращения к API за последние 100',
-         `SELECT ts, method, status, ms, substr(url, 1, 80) AS url FROM api_audit ORDER BY id DESC LIMIT 100`],
+         `SELECT ts, method, status, ms, substr(url, 1, 80) AS url
+          FROM api_audit ORDER BY id DESC LIMIT 100`],
       ],
       stats: () => [
         ['Все запуски: объём и полнота',
@@ -2220,10 +2465,9 @@ const App = {
                  MAX(started_at) AS последний
           FROM runs`],
         ['Аномалии по важности',
-         `SELECT severity, COUNT(*) AS n FROM anomalies GROUP BY severity ORDER BY n DESC`],
+         'SELECT severity, COUNT(*) AS n FROM anomalies GROUP BY severity ORDER BY n DESC'],
         ['Последние 50 аномалий',
-         `SELECT run_id, source, severity, kind, substr(message, 1, 100) AS msg
-          FROM anomalies ORDER BY id DESC LIMIT 50`],
+         'SELECT run_id, source, severity, kind, substr(message, 1, 100) AS msg FROM anomalies ORDER BY id DESC LIMIT 50'],
         ['История одной записи (пример)',
          `SELECT run_id, ts, field, value FROM record_history
           WHERE source='apartments'
@@ -2234,182 +2478,452 @@ const App = {
   },
 
   async runSql() {
-    try {
+    await UI.load($('sqlResult'), async () => {
       const r = await api.get('sql', {
         sql: $('sqlInput').value,
         db: $('sqlDb').value || 'redcat',
-      });
-      $('sqlResult').replaceChildren(el('div', { class: 'card' },
-        el('h3', {}, `${r.rows.length} строк${r.truncated ? ` (показаны первые ${r.limit})` : ''}`),
-        r.rows.length ? renderTable(r.columns, r.rows) : el('div', { class: 'empty' }, 'Пусто.')));
-    } catch (e) {
-      $('sqlResult').replaceChildren(el('div', { class: 'card' },
-        el('span', { class: 'pill crit' }, 'ошибка'),
-        el('pre', { class: 'log', style: 'margin-top:9px' }, e.message)));
-    }
+      }, { timeout: 120000 });
+      const rows = asList(r.rows);
+      return el('div', { class: 'card' },
+        el('h3', {}, `${NUM.format(rows.length)} строк`
+          + (r.truncated ? ` (показаны первые ${r.limit})` : '')),
+        rows.length ? renderTable(asList(r.columns), rows, { max: 70 })
+          : UI.empty({ icon: '∅', text: 'Запрос не вернул строк.' }));
+    }, { kind: 'table', rows: 5 }).catch(() => null);
   },
 
   exportSql() {
-    const qs = new URLSearchParams({
+    window.location = api.link('export', {
       what: 'sql', format: 'csv',
       sql: $('sqlInput').value,
       db: $('sqlDb').value || 'redcat',
     });
-    window.location = `/api/export?${qs}`;
   },
 
-  /* Инструменты */
-  toolsCache: [], toolsTimer: null, toolsSince: 0,
+  /* ── журнал API ───────────────────────────────────────────────────────── */
+  async loadApiLog() {
+    await UI.load($('apiLogBox'), async () => {
+      const r = await api.get('apilog', { blocked: $('apiLogBlocked').checked ? 1 : 0 },
+        { timeout: 90000 });
+      const summary = asObj(r.summary);
+      const byMethod = asObj(summary.by_method);
+      const guard = $('guardCard');
+      if (guard) {
+        guard.replaceChildren(
+          el('h3', {}, 'Состояние защиты исходящего трафика'),
+          el('div', { class: 'row tight' },
+            el('span', { class: 'pill ok' }, String(r.guard || '—')),
+            el('span', { class: 'pill info' }, 'наружу разрешено: ' + asList(r.allowed).join(', ')),
+            el('span', { class: 'pill ' + (summary.blocked ? 'crit' : 'ok') },
+              `заблокировано попыток записи: ${NUM.format(summary.blocked || 0)}`)),
+          el('div', { class: 'tiny muted', style: 'margin-top:9px' },
+            `Всего обращений в журнале: ${NUM.format(summary.total || 0)}. По методам: `
+            + Object.entries(byMethod).map(([m, n]) => `${m} — ${NUM.format(n)}`).join(', ')
+            + '. Для источников в режиме браузера то же правило действует внутри Playwright. '
+            + 'Локальные POST (правки, запуски, сохранение источников) сюда не попадают: '
+            + 'это ваш собственный сервер, он пишет только в вашу копию данных.'));
+      }
+      const rows = asList(r.items).map((i) => ({
+        время: fmtTime(i.ts), метод: i.method, код: i.status ?? '—', мс: i.ms,
+        адрес: i.url, примечание: i.note || '',
+      }));
+      if (!rows.length) {
+        return UI.empty({ icon: '📜',
+          text: $('apiLogBlocked').checked
+            ? 'Заблокированных обращений нет — хорошо.'
+            : 'Обращений к внешним API ещё не было.' });
+      }
+      return el('div', { class: 'card' },
+        el('h3', {}, `Записей в журнале: ${NUM.format(rows.length)}`),
+        renderTable(Object.keys(rows[0]), rows, { max: 120 }));
+    }, { kind: 'table', rows: 6 }).catch(() => null);
+  },
+
+  /* ── инструменты и настройки ──────────────────────────────────────────── */
+  toolsCache: [],
+  toolsTimer: null,
+  toolsSince: 0,
+
   async loadTools() {
+    const r = await api.get('tools', {}, { timeout: 60000 });
+    App.toolsCache = asList(r.items);
+    App.renderTools();
+    await App.loadTelegramStatus();
+    App.pollTools();
+  },
+
+  renderTools() {
+    const box = $('toolsList');
+    if (!box) return;
+    const byGroup = {};
+    App.toolsCache.forEach((t) => { (byGroup[t.group] = byGroup[t.group] || []).push(t); });
+    const entries = Object.entries(byGroup);
+    if (!entries.length) {
+      box.replaceChildren(UI.empty({ icon: '🧰',
+        text: 'Список инструментов пуст — проверьте, что сервер запущен из папки проекта.' }));
+      return;
+    }
+    box.replaceChildren(...entries.map(([group, items]) => el('div', { class: 'tool-group' },
+      el('h3', {}, group),
+      el('div', { class: 'tool-grid' }, items.map((t) => el('div', {
+        class: 'tool-card' + (t.available === false ? ' tool-unavailable' : ''),
+        'data-tool': t.key,
+      },
+        el('div', { class: 'tc-head' },
+          el('span', { class: 'tc-icon', 'aria-hidden': 'true' }, t.icon || '🔧'),
+          el('span', { class: 'tc-title' }, t.title || t.key)),
+        el('div', { class: 'tc-desc' }, t.desc || ''),
+        // кнопка без файла скрипта не притворяется рабочей: причина видна
+        // до нажатия, а не после неудачного запуска
+        t.available === false
+          ? el('div', { class: 'tc-foot' },
+            el('span', { class: 'pill warn' }, 'нет в поставке'),
+            el('span', { class: 'tiny muted' }, String(t.reason || 'скрипт не найден')))
+          : el('div', { class: 'tc-foot' },
+            el('span', { class: 'tc-key mono tiny muted' }, t.key),
+            el('button', {
+              class: 'primary sm', type: 'button',
+              onclick: (e) => App.runTool(t.key, e.currentTarget, t),
+            }, '▶ Запустить'))))))));
+  },
+
+  async runTool(key, btn, tool) {
+    if (tool && tool.confirm) {
+      const ok = await UI.confirm(String(tool.confirm), {
+        title: tool.title || 'Инструмент', confirmLabel: 'Запустить', danger: true,
+      });
+      if (!ok) return;
+    }
     try {
-      const r = await api.get('tools');
-      App.toolsCache = r.items || [];
-      App.renderTools();
-      App.loadTelegramStatus();
+      const r = await api.softPost('tool_start', { key }, { timeout: 60000 });
+      if (!r.ok) { toast(r.error || 'Не удалось запустить', true); return; }
+      App.toolsSince = 0;
+      const log = $('toolsLog');
+      if (log) log.textContent = '';
+      App.markRunningTool(key, true);
+      App.pollTools();
+    } catch (e) { toast(e.message, true); }
+    if (btn) btn.disabled = false;
+  },
+
+  async stopTool() {
+    try {
+      await api.post('tool_stop', {}, { timeout: 30000 });
       App.pollTools();
     } catch (e) { toast(e.message, true); }
   },
-  renderTools() {
-    const byGroup = {};
-    App.toolsCache.forEach((t) => { (byGroup[t.group] = byGroup[t.group] || []).push(t); });
-    const box = $('toolsList'); if (!box) return;
-    box.replaceChildren(...Object.entries(byGroup).map(([group, items]) => {
-      const cards = items.map((t) => el('div', { class: 'tool-card', 'data-tool': t.key },
-        el('div', { class: 'tc-head' },
-          el('span', { class: 'tc-icon' }, t.icon || '🔧'),
-          el('span', { class: 'tc-title' }, t.title)),
-        el('div', { class: 'tc-desc' }, t.desc),
-        el('div', { class: 'tc-foot' },
-          el('span', { class: 'tc-key' }, t.key),
-          el('button', { class: 'primary sm', onclick: () => App.runTool(t.key) }, '▶ Запустить'))));
-      return el('div', { class: 'tool-group' }, el('h3', {}, group),
-        el('div', { class: 'tool-grid' }, ...cards));
-    }));
+
+  clearToolLog() {
+    const log = $('toolsLog');
+    if (log) log.textContent = '';
   },
-  async runTool(key) {
-    const tool = App.toolsCache.find((t) => t.key === key); if (!tool) return;
-    if (tool.confirm && !window.confirm(tool.confirm)) return;
-    try {
-      const r = await api.post('tool_start', { key });
-      if (!r.ok) { toast(r.error, true); return; }
-      App.toolsSince = 0; const log = $('toolsLog'); if (log) log.textContent = '';
-      App.markRunningTool(key, true); App.pollTools();
-    } catch (e) { toast(e.message, true); }
-  },
-  async stopTool() {
-    try { await api.post('tool_stop'); App.pollTools(); } catch (e) { toast(e.message, true); }
-  },
-  clearToolLog() { const log = $('toolsLog'); if (log) log.textContent = ''; },
+
   markRunningTool(key, running) {
     document.querySelectorAll('.tool-card').forEach((c) => {
-      c.classList.toggle('running', running && c.dataset.tool === key);
+      c.classList.toggle('running', !!running && c.dataset.tool === key);
     });
   },
+
   async pollTools() {
     clearTimeout(App.toolsTimer);
-    if (document.hidden) { App.toolsTimer = null; return; }
+    if (document.hidden || !App.viewIs('tools')) return;
     try {
-      const s = await api.get('tool_state', { since: App.toolsSince });
+      const s = await api.get('tool_state', { since: App.toolsSince }, { timeout: 30000 });
       const log = $('toolsLog');
-      if (log && s.lines.length) {
+      const lines = asList(s.lines);
+      if (log && lines.length) {
         const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
         if (log.textContent === 'Инструмент ещё не запускался.') log.textContent = '';
-        log.textContent += (log.textContent ? '\n' : '') + s.lines.map((l) => l.text).join('\n');
+        log.textContent += (log.textContent ? '\n' : '') + lines.map((l) => l.text).join('\n');
         App.toolsSince = s.next;
         if (atBottom) log.scrollTop = log.scrollHeight;
       }
-      const stopBtn = $('toolsStopBtn'); if (stopBtn) stopBtn.disabled = !s.running;
+      const stopBtn = $('toolsStopBtn');
+      if (stopBtn) stopBtn.disabled = !s.running;
+      const st = $('toolsState');
       if (s.running) {
         App.markRunningTool(s.key, true);
-        const st = $('toolsState');
-        if (st) st.textContent = '⏳ ' + s.key + ' с ' + (s.started_at||'').replace('T',' ');
+        if (st) st.textContent = `⏳ ${s.key || ''} с ${fmtTime(s.started_at)}`;
         App.toolsTimer = setTimeout(() => App.pollTools(), 2000);
       } else {
         App.markRunningTool(null, false);
-        const st = $('toolsState');
-        if (st) st.textContent = s.finished_at ? 'готово (код ' + s.exit_code + ')' : '';
+        if (st) st.textContent = s.finished_at
+          ? `готово в ${fmtTime(s.finished_at)} (код ${s.exit_code})` : '';
       }
-    } catch (e) {}
-  },
-  async loadTelegramStatus() {
-    try {
-      const s = await api.get('telegram_status');
-      const chat = $('tgChat'); if (chat && !chat.value) chat.value = s.chat_id || '';
-      const st = $('tgStatusLine');
-      if (st) {
-        if (!s.env_exists) st.innerHTML = '<span class="tg-warn">.env не найден</span>';
-        else if (!s.token_set) st.innerHTML = '<span class="tg-warn">токен не задан</span>';
-        else st.innerHTML = 'сохранён: <code>' + (s.token_preview||'') + '</code>' +
-          (s.chat_id ? ', chat <code>'+s.chat_id+'</code>' : ', chat не задан');
-      }
-    } catch (e) {}
-  },
-  toggleTgToken() {
-    const f = $('tgToken'), b = $('tgEyeBtn'); if (!f) return;
-    const show = f.type === 'password';
-    f.type = show ? 'text' : 'password';
-    if (b) b.textContent = show ? '🙈 Скрыть' : '👁 Показать';
-  },
-  async saveTelegram() {
-    const token = ($('tgToken')?.value || '').trim();
-    const chat_id = ($('tgChat')?.value || '').trim();
-    const box = $('tgResult');
-    if (!token) { if (box) box.innerHTML = '<span class="tg-crit">Введите токен</span>'; return; }
-    try {
-      const r = await api.post('telegram_save', { token, chat_id });
-      if (r.ok) { toast('Токен сохранён'); if (box) box.innerHTML = '<span class="tg-ok">✅ сохранено</span>'; $('tgToken').value=''; App.loadTelegramStatus(); }
-    } catch (e) { if (box) box.innerHTML = '<span class="tg-crit">'+esc(e.message)+'</span>'; }
-  },
-  async testTelegram() {
-    const token = ($('tgToken')?.value || '').trim();
-    const chat_id = ($('tgChat')?.value || '').trim();
-    const box = $('tgResult'); if (box) box.innerHTML = '⏳ Проверяю…';
-    try {
-      const r = await api.post('telegram_test', { token, chat_id });
-      App.renderTelegramResult(r);
-    } catch (e) { if (box) box.innerHTML = '<span class="tg-crit">'+esc(e.message)+'</span>'; }
-  },
-  renderTelegramResult(r) {
-    const box = $('tgResult'); if (!box) return;
-    const parts = [];
-    if (r.token_ok) parts.push('<div class="tg-ok">✅ Токен валиден — <b>@'+esc(r.bot_username)+'</b></div>');
-    else parts.push('<div class="tg-crit">❌ '+esc(r.token_error||'')+'</div>');
-    if (r.chat_ok) parts.push('<div class="tg-ok">✅ Chat ID — <b>'+esc(r.chat_title)+'</b></div>');
-    else if (r.chat_error) parts.push('<div class="tg-warn">⚠️ '+esc(r.chat_error)+'</div>');
-    if (r.updates && r.updates.length) {
-      parts.push('<div style="margin-top:8px"><div class="muted tiny">Чаты, которые видел бот (кликните):</div>'
-        + r.updates.map((u) => '<div class="tg-chat-row"><code onclick="App.pickTgChat(\''+esc(u.chat_id)+'\')">'
-          +esc(u.chat_id)+'</code><span class="muted">— '+esc(u.title)+'</span></div>').join('') + '</div>');
+    } catch (e) {
+      const st = $('toolsState');
+      if (st) st.textContent = 'нет связи с сервером — повторяю';
+      App.toolsTimer = setTimeout(() => App.pollTools(), 4000);
     }
-    box.innerHTML = parts.join('');
   },
-  pickTgChat(id) { const f = $('tgChat'); if (f) f.value = id; },
 
+  async loadTelegramStatus() {
+    const line = $('tgStatusLine');
+    await UI.load(line, async () => {
+      const s = await api.get('telegram_status', {}, { timeout: 60000 });
+      const chat = $('tgChat');
+      if (chat && !chat.value) chat.value = s.chat_id || '';
+      if (!s.env_exists) return el('span', { class: 'pill crit' }, '.env не найден');
+      if (!s.token_set) return el('span', { class: 'pill warn' }, 'токен не задан');
+      return el('span', { class: 'row tight' },
+        el('span', { class: 'pill ok' }, 'токен сохранён'),
+        el('span', { class: 'mono tiny muted' }, String(s.token_preview || '')),
+        s.chat_id ? el('span', { class: 'pill info' }, `chat ${s.chat_id}`)
+          : el('span', { class: 'pill warn' }, 'chat не задан'));
+    }, { kind: 'rows', rows: 1 }).catch(() => null);
+  },
 
-  async loadApiLog() {
+  toggleTgToken() { App.toggleSecret('tgToken', 'tgEyeBtn'); },
+
+  tgResult() { return $('tgResult'); },
+
+  tgFail(msg) {
+    const box = App.tgResult();
+    if (box) box.replaceChildren(el('span', { class: 'pill crit' }, '✕ ' + String(msg)));
+  },
+
+  async saveTelegram() {
+    const token = ($('tgToken') ? $('tgToken').value : '').trim();
+    const chat_id = ($('tgChat') ? $('tgChat').value : '').trim();
+    if (!token) { App.tgFail('Введите токен'); return; }
     try {
-      const r = await api.get('apilog', { blocked: $('logBlocked').checked ? 1 : 0 });
-      $('guardCard').replaceChildren(
-        el('h3', {}, 'Состояние защиты'),
-        el('div', { class: 'row tight' },
-          el('span', { class: 'pill ok' }, r.guard),
-          el('span', { class: 'pill info' }, 'разрешено: ' + r.allowed.join(', ')),
-          el('span', { class: 'pill ' + (r.summary.blocked ? 'crit' : 'ok') },
-            `заблокировано попыток записи: ${r.summary.blocked}`)),
-        el('div', { class: 'tiny muted', style: 'margin-top:9px' },
-          `Всего запросов в журнале: ${NUM.format(r.summary.total)}. По методам: `
-          + Object.entries(r.summary.by_method).map(([m, n]) => `${m} — ${n}`).join(', ')
-          + '. Для источников с режимом browser то же правило работает внутри Playwright.'));
-      const rows = r.items.map((i) => ({
-        время: (i.ts || '').replace('T', ' '), метод: i.method,
-        код: i.status ?? '—', 'мс': i.ms, адрес: i.url, примечание: i.note || '',
-      }));
-      $('apiLogBox').replaceChildren(el('div', { class: 'card' },
-        rows.length ? renderTable(Object.keys(rows[0]), rows, { max: 120 })
-          : el('div', { class: 'empty' }, 'Обращений к API ещё не было.')));
-    } catch (e) { toast(e.message, true); }
+      const r = await api.softPost('telegram_save', { token, chat_id }, { timeout: 60000 });
+      const box = App.tgResult();
+      if (!r.ok) { App.tgFail(r.error || 'Не сохранено'); return; }
+      toast('Токен сохранён в .env');
+      if (box) box.replaceChildren(el('span', { class: 'pill ok' }, '✓ сохранено'));
+      $('tgToken').value = '';
+      App.loadTelegramStatus();
+    } catch (e) { App.tgFail(e.message); }
+  },
+
+  async testTelegram() {
+    const token = ($('tgToken') ? $('tgToken').value : '').trim();
+    const chat_id = ($('tgChat') ? $('tgChat').value : '').trim();
+    const box = App.tgResult();
+    if (box) box.replaceChildren(el('span', { class: 'pill info' }, 'Проверяю…'));
+    try {
+      const r = await api.softPost('telegram_test', { token, chat_id }, { timeout: 120000 });
+      App.renderTelegramResult(r);
+    } catch (e) { App.tgFail(e.message); }
+  },
+
+  renderTelegramResult(r) {
+    const box = App.tgResult();
+    if (!box) return;
+    const parts = [];
+    if (r.ok === false && r.error) {
+      parts.push(el('div', {}, el('span', { class: 'pill crit' }, '✕ ' + String(r.error))));
+    }
+    if (r.token_ok) {
+      parts.push(el('div', { class: 'row tight' }, el('span', { class: 'pill ok' }, '✓ токен валиден'),
+        el('span', { class: 'mono tiny' }, '@' + String(r.bot_username || '—'))));
+    } else {
+      parts.push(el('div', {}, el('span', { class: 'pill crit' }, '✕ '
+        + String(r.token_error || 'токен не проверен'))));
+    }
+    if (r.chat_ok) {
+      parts.push(el('div', { class: 'row tight' }, el('span', { class: 'pill ok' }, '✓ chat id'),
+        el('span', { class: 'tiny' }, String(r.chat_title || ''))));
+    } else if (r.chat_error) {
+      parts.push(el('div', {}, el('span', { class: 'pill warn' }, '⚠ ' + String(r.chat_error))));
+    }
+    const updates = asList(r.updates);
+    if (updates.length) {
+      parts.push(el('div', { style: 'margin-top:9px' },
+        el('div', { class: 'tiny muted' }, 'Чаты, которые видел бот (нажмите, чтобы подставить id):'),
+        ...updates.map((u) => el('button', {
+          class: 'tg-chat-row', type: 'button',
+          onclick: () => { App.pickTgChat(u.chat_id); },
+        }, el('code', {}, String(u.chat_id)), el('span', { class: 'muted tiny' }, String(u.title || ''))))));
+    }
+    box.replaceChildren(...parts);
+  },
+
+  pickTgChat(id) {
+    const f = $('tgChat');
+    if (f) f.value = String(id ?? '');
+  },
+
+  /* ── встроенные страницы: карта, план, почта ──────────────────────────── */
+  /* У этих экранов своя разметка (её правит другой участок работы). Здесь они
+     становятся разделами приложения — та же навигация, тот же адрес, та же
+     тема — вместо «сироты» по прямой ссылке. */
+  mountFrame(boxId, src, hideSel) {
+    const box = $(boxId);
+    if (!box) return null;
+    const old = box.querySelector('.frame-wrap');
+    if (old && old.dataset.src === src) return old.querySelector('iframe');
+    box.replaceChildren();
+    const frame = el('iframe', {
+      src, title: 'Раздел приложения: ' + src, loading: 'lazy',
+      referrerpolicy: 'same-origin',
+    });
+    const wrap = el('div', { class: 'frame-wrap' }, frame,
+      el('div', { class: 'frame-note' },
+        el('span', { class: 'muted' }, 'Экран встроен в приложение, данные те же. '),
+        el('a', { class: 'link', href: src, target: '_blank', rel: 'noopener' },
+          'открыть в новой вкладке')));
+    wrap.dataset.src = src;
+    wrap.dataset.hide = hideSel || '';
+    frame.addEventListener('load', () => App.styleFrame(frame));
+    box.appendChild(wrap);
+    return frame;
+  },
+
+  /* Тема и «обрезка» лишнего внутри фрейма: он того же происхождения,
+     поэтому правила пишем отсюда и не правим чужую разметку. */
+  styleFrame(frame) {
+    let doc;
+    try { doc = frame.contentDocument; } catch (e) { return; }
+    if (!doc || !doc.documentElement) return;
+    const light = UI.themeResolved() === 'light';
+    doc.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+    let st = doc.getElementById('rc-frame-style');
+    if (!st) {
+      st = doc.createElement('style');
+      st.id = 'rc-frame-style';
+      (doc.head || doc.documentElement).appendChild(st);
+    }
+    const vars = light
+      ? ':root{color-scheme:light;--bg:#f6f7f9;--panel:#ffffff;--panel-2:#eef1f5;--panel2:#eef1f5;'
+        + '--text:#171b21;--fg:#171b21;--muted:#5b6472;--dim:#5b6472;--line:#dce1e8;--line-soft:#e6eaf0;'
+        + '--accent:#d2551c;--ok:#14854a;--warn:#a06d07;--err:#c02b3a;--error:#c02b3a}'
+      : ':root{color-scheme:dark}';
+    const hide = (frame.closest('.frame-wrap') || {}).dataset || {};
+    st.textContent = vars
+      + (hide.hide ? '\n' + hide.hide + '{display:none !important}' : '')
+      + '\nbody{margin:0}'
+      + '\nhtml{background:var(--bg)}';
+  },
+
+  /* смена темы в приложении должна дойти до встроенных страниц */
+  frameTheme() {
+    document.querySelectorAll('.frame-wrap iframe').forEach((f) => App.styleFrame(f));
+  },
+
+  openMap() {
+    App.mountFrame('mapFrame', '/map.html', '#rc-nav, .page-head');
+  },
+
+  openPlan() {
+    App.mountFrame('planFrame', '/hub.html', '#rc-nav');
+  },
+
+  /* ключ вкладки из адреса: /mail_chat.html → mail_chat, /hub.html → hub */
+  frameKey(src) {
+    return String(src || '').replace(/^\/+/, '').replace(/\.html$/, '');
+  },
+
+  openMail(key) {
+    const btns = [...document.querySelectorAll('#mailTabs button[data-frame]')];
+    if (!btns.length) return;
+    const wanted = key && App.frameKey(key);
+    const active = btns.find((b) => App.frameKey(b.dataset.frame) === wanted)
+      || btns.find((b) => b.classList.contains('on')) || btns[0];
+    btns.forEach((b) => b.classList.toggle('on', b === active));
+    App.mountFrame('mailFrame', active.dataset.frame, '#rc-nav');
+    Router.set('mail', App.frameKey(active.dataset.frame));
+  },
+
+  /* ── настройки ────────────────────────────────────────────────────────── */
+  async openSettings() {
+    App.renderThemeState();
+    const sel = $('setPageSize');
+    if (sel) sel.value = String(App.pageSize);
+    await App.loadPaths();
+  },
+
+  renderThemeState() {
+    const pref = UI.themePref();
+    document.querySelectorAll('#themeButtons [data-theme-pref]').forEach((b) => {
+      const on = b.dataset.themePref === pref;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const box = $('themeState');
+    if (box) {
+      const names = { auto: 'как в системе', dark: 'тёмная', light: 'светлая' };
+      box.textContent = `выбрано: ${names[pref] || pref}, на экране — ${UI.themeResolved()}`;
+    }
+  },
+
+  setPageSize(value) {
+    const n = +value;
+    if (!n) return;
+    App.pageSize = n;
+    App.page = 1;
+    if (App.table) App.reload();
+    toast(`Показывать по ${n} строк`);
+  },
+
+  /* показ секретов: только меняем type у поля, значение никуда не уходит */
+  toggleSecret(inputId, btnId) {
+    const input = $(inputId);
+    const btn = $(btnId);
+    if (!input) return;
+    const show = input.type !== 'text';
+    input.type = show ? 'text' : 'password';
+    if (btn) {
+      btn.textContent = show ? '🙈 Скрыть' : '👁 Показать';
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    }
+    input.focus();
+  },
+
+  async loadPaths() {
+    const box = $('settingsPaths');
+    if (!box) return;
+    await UI.load(box, async () => {
+      const m = asObj(App.meta);
+      const r = await api.softGet('sources', {}, { timeout: 60000 });
+      const rows = [
+        ['Данные Redcat', m.data_db || '—', m.data_ok ? 'база есть' : 'базы ещё нет — запустите сбор'],
+        ['Внешние данные', m.external_db || '—', m.external_ok ? 'база есть' : 'базы ещё нет'],
+        ['Описания источников', r.dir || 'sources/', `${asList(r.items).filter((x) => !x.external).length} файл(ов)`],
+        ['Внешние описания', r.dir_ext || 'sources_external/', `${asList(r.items).filter((x) => x.external).length} файл(ов)`],
+      ];
+      if (r.error) return UI.errorBox(new Error(r.error), () => App.loadPaths());
+      return renderTable(['что', 'где лежит', 'состояние'], rows.map(([a, b, c]) => ({
+        что: a, 'где лежит': b, состояние: c,
+      })));
+    }, { kind: 'rows', rows: 4 }).catch(() => null);
+  },
+
+  /* ── вспомогательное: какой экран сейчас активен ─────────────────────── */
+  viewIs(view) {
+    const box = $('view-' + view);
+    return !!box && box.classList.contains('active');
+  },
+
+  /* ── единая кнопка «Обновить»: карта целей для ui.js ─────────────────── */
+  refreshTargets: {
+    active: () => Router.reload(),
+    wizard: () => Wizard.boot(),
+    scan: () => Scan.route(),
+    'sources-scan': () => SourceScan.route(),
+    overview: () => App.loadOverview(),
+    data: () => App.reload(),
+    facets: () => App.loadFacets(),
+    views: () => App.loadViews(),
+    search: () => App.runSearch(),
+    analytics: () => App.analyticsTableChanged(),
+    quality: () => App.loadQuality(),
+    anomalies: () => App.loadAnomalies(),
+    completeness: () => App.loadCompleteness(),
+    checks: () => App.loadChecks(),
+    changes: () => App.loadChanges(),
+    edits: () => App.loadEdits(),
+    sources: () => App.loadSources(),
+    runs: () => App.loadRunsHistory(),
+    external: () => App.switchExternal(App.extTable),
+    crosscheck: () => App.runCrossCheck(),
+    sql: () => App.runSql(),
+    apilog: () => App.loadApiLog(),
+    tools: () => App.loadTools(),
+    telegram: () => App.loadTelegramStatus(),
   },
 };
 
 window.App = App;
-document.addEventListener('DOMContentLoaded', () => App.init());
+document.addEventListener('DOMContentLoaded', () => { App.init(); });

@@ -105,7 +105,7 @@ def write_csv(rows, path: Path, keep_source_key: bool) -> None:
 
 # ── Markdown ──────────────────────────────────────────────────
 def write_markdown(problems, discounts, path, threshold, rows_tol, area_tol,
-                   sources, mapping_warns) -> None:
+                   sources, mapping_warns, failed=None) -> None:
     lines = []
     lines.append("# Проблемные ЖК")
     lines.append("")
@@ -139,7 +139,18 @@ def write_markdown(problems, discounts, path, threshold, rows_tol, area_tol,
     if not problems:
         lines.append("## Результат")
         lines.append("")
-        lines.append("✅ Проблем не найдено.")
+        if failed:
+            # Пустой список проблем при упавшей сверке — не «чисто»,
+            # а «не проверено»: обязаны назвать каждый отказ.
+            lines.append(
+                f"⚠️ Проблемы не зафиксированы, но для {len(failed)} источника(ов) "
+                "сверка не выполнена — результат неполный, делать вывод "
+                "«всё чисто» нельзя:")
+            lines.append("")
+            for src_key, reason in failed:
+                lines.append(f"- `{src_key}`: {reason}")
+        else:
+            lines.append("✅ Проблем не найдено.")
     else:
         lines.append(f"## Проблемы ({len(problems)} ЖК)")
         lines.append("")

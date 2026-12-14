@@ -17,14 +17,24 @@ from redcat.web.web_config import DATA_DB, EXTERNAL_DB, SOURCES_DIR, SOURCES_EXT
 #  ВСПОМОГАТЕЛЬНОЕ
 # ──────────────────────────────────────────────────────────────
 def load_specs() -> dict:
+    """Все источники сбора по ключу.
+
+    Пустой словарь отсюда означает либо «источников правда нет» (каталог
+    пуст), либо «каталог не разобран» — во втором случае причина пишется в
+    read_errors() под ключом load_specs: без неё весь интерфейс выглядел
+    как приложение без единого источника.
+    """
     try:
         src.load_from_dir(SOURCES_DIR)
         src.load_from_dir(SOURCES_EXT_DIR)
-        return {s.key: s for s in src.all_sources()}
-    except Exception as e:
+        specs = {s.key: s for s in src.all_sources()}
+        _READ_ERRORS.pop("load_specs", None)
+        return specs
+    except Exception as e:  # noqa: BLE001 — причину читает read_errors()
         print(f"\n⚠️ load_specs: не удалось загрузить источники")
         print(f"   {type(e).__name__}: {e}")
         traceback.print_exc()
+        _READ_ERRORS["load_specs"] = f"{type(e).__name__}: {e}"
         return {}
 
 
@@ -171,23 +181,67 @@ def parse_query(params) -> dict:
     return q if isinstance(q, dict) else {}
 
 
-def runs_history(limit=200) -> list:
+# ──────────────────────────────────────────────────────────────
+#  ЧЕСТНАЯ ПУСТОТА: чем «данных нет» отличается от «не удалось прочитать»
+# ──────────────────────────────────────────────────────────────
+# Причина последнего сбоя чтения — по имени функции. Пустой список БЕЗ
+# записи здесь означает, что данных действительно нет (файл базы не создан,
+# таблицы нет). Сбой (файл — не база, база залочена, диск пропал) обязан
+# быть назван: иначе интерфейс показывает «запусков не было», и человек
+# продолжает думать, что сбор не запускался, хотя история есть.
+_READ_ERRORS: dict = {}
+
+
+def read_errors() -> dict:
+    """Копия журнала сбоев чтения: {функция: причина}."""
+    return dict(_READ_ERRORS)
+
+
+def _read_reason(key: str) -> str | None:
+    return _READ_ERRORS.get(key)
+
+
+def _note_read_failure(key: str, exc: Exception) -> None:
+    """«Нет такой таблицы» — честная пустота, её записывать не надо."""
+    if "no such table" in str(exc).lower():
+        _READ_ERRORS.pop(key, None)
+        return
+    _READ_ERRORS[key] = f"{type(exc).__name__}: {exc}"
+
+
+def _read_stats(sql: str, args: tuple, key: str) -> list:
+    """Один и тот же обход run_stats.db только на чтение.
+
+    Соединение закрывается в finally: на Windows открытая ручка мешает
+    пересборке базы, а прежнее `conn.close()` после row_factory не
+    выполнялось при ошибке — соединение утекало.
+    """
     if not STATS_DB.exists():
+        _READ_ERRORS.pop(key, None)
         return []
+    conn = None
     try:
         conn = sqlite3.connect(f"file:{STATS_DB}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
-        rows = conn.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT ?",
-                            (limit,)).fetchall()
-        conn.close()
-        return [dict(r) for r in reversed(rows)]
-    except sqlite3.Error:
+        rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+        _READ_ERRORS.pop(key, None)
+        return rows
+    except sqlite3.Error as e:  # noqa: BLE001 — причину отдаёт read_errors()
+        _note_read_failure(key, e)
         return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def runs_history(limit=200) -> list:
+    rows = _read_stats("SELECT * FROM runs ORDER BY run_id DESC LIMIT ?",
+                       (int(limit),), "runs_history")
+    rows.reverse()
+    return rows
 
 
 def anomalies_list(severity=None, source=None, kind=None, limit=400) -> list:
-    if not STATS_DB.exists():
-        return []
     sql = "SELECT * FROM anomalies WHERE 1=1"
     args = []
     for column, value in (("severity", severity), ("source", source),
@@ -196,46 +250,37 @@ def anomalies_list(severity=None, source=None, kind=None, limit=400) -> list:
             sql += f" AND {column} = ?"
             args.append(value)
     sql += " ORDER BY id DESC LIMIT ?"
-    args.append(limit)
-    try:
-        conn = sqlite3.connect(f"file:{STATS_DB}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(sql, args).fetchall()
-        conn.close()
-        return [dict(r) for r in rows]
-    except sqlite3.Error:
-        return []
+    args.append(int(limit))
+    return _read_stats(sql, tuple(args), "anomalies_list")
 
 
 def record_series(source, record_id, field) -> list:
-    if not STATS_DB.exists():
-        return []
-    try:
-        conn = sqlite3.connect(f"file:{STATS_DB}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT run_id, ts, value FROM record_history WHERE source=? "
-            "AND record_id=? AND field=? ORDER BY run_id",
-            (source, str(record_id), field)).fetchall()
-        conn.close()
-        return [dict(r) for r in rows]
-    except sqlite3.Error:
-        return []
+    return _read_stats(
+        "SELECT run_id, ts, value FROM record_history WHERE source=? "
+        "AND record_id=? AND field=? ORDER BY run_id",
+        (source, str(record_id), field), "record_series")
 
 
 def source_files() -> list:
     out = []
     specs = load_specs()
-    for path, key, title, url in src.list_source_files(SOURCES_DIR):
-        out.append({"file": path.name, "key": key, "title": title, "url": url,
-                    "external": False,
-                    "has_cross_check": bool(getattr(specs.get(key),
-                                                    "cross_check", None))})
-    for path, key, title, url in src.list_source_files(SOURCES_EXT_DIR):
-        out.append({"file": path.name, "key": key, "title": title, "url": url,
-                    "external": True,
-                    "has_cross_check": bool(getattr(specs.get(key),
-                                                    "cross_check", None))})
+    # «Входит в сбор» — это не то же, что флаг enabled в файле: выключенный
+    # справочник (например, regions) всё равно притягивается как зависимость
+    # активного источника и сканер его проверяет. Поэтому флаг берём из
+    # фактического каталога сбора, а не из JSON: иначе интерфейс запрещал бы
+    # отметить источник, который скан всё равно пойдёт собирать.
+    for directory, external in ((SOURCES_DIR, False), (SOURCES_EXT_DIR, True)):
+        for path, key, title, url in src.list_source_files(directory):
+            # Отчёты автогенератора (`*_report.json`) — не описания
+            # источников: у них те же ключи и url, но собирать по ним
+            # нечего. Реестр их пропускает, каталог обязан тоже.
+            if path.name.endswith("_report.json"):
+                continue
+            out.append({"file": path.name, "key": key, "title": title,
+                        "url": url, "external": external,
+                        "enabled": key in specs,
+                        "has_cross_check": bool(getattr(specs.get(key),
+                                                        "cross_check", None))})
     return out
 
 

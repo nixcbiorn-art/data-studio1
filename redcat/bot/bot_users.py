@@ -36,6 +36,9 @@ VIEWER_COMMANDS = frozenset({
     "/start", "/help", "/ping", "/status", "/top",
     "/find", "/jc", "/filter", "/fill",
     "/files", "/diff",
+    # Почта — читать разрешено всем: метки хранятся локально,
+    # сбор идёт по IMAP readonly.
+    "/mail", "/mlist", "/mread", "/mstar", "/mdone", "/mreply",
 })
 
 _lock = threading.Lock()

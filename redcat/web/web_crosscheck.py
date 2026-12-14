@@ -315,6 +315,13 @@ def _cross_check_report(source_key: str) -> dict:
     for cls in ("critical", "warn"):
         items_by_class[cls].sort(key=lambda x: -x.get("worst_pct", 0))
 
+    # Покрытие строками: какая часть записей каждой стороны попала в
+    # сопоставленные группы (с учётом hc_aliases и автосинонимов выше).
+    # Именно эта доля раньше молча просаживалась при деградации фида —
+    # по ней видно, что сверка «съедает» источник целиком.
+    rows_l_matched = sum(len(v) for k, v in left_groups.items() if k in right_groups)
+    rows_r_matched = sum(len(v) for k, v in right_groups.items() if k in left_groups)
+
     summary = {
         "total_keys": len(all_keys),
         "matched": matched_keys,
@@ -324,6 +331,14 @@ def _cross_check_report(source_key: str) -> dict:
         "insufficient": len(items_by_class["insufficient"]),
         "left_only": len(items_by_class["left_only"]),
         "right_only": len(items_by_class["right_only"]),
+        "rows_left_total": len(left_rows),
+        "rows_left_matched": rows_l_matched,
+        "coverage_left_pct": round(100.0 * rows_l_matched / len(left_rows), 1)
+                            if left_rows else None,
+        "rows_right_total": len(right_rows),
+        "rows_right_matched": rows_r_matched,
+        "coverage_right_pct": round(100.0 * rows_r_matched / len(right_rows), 1)
+                             if right_rows else None,
     }
 
     return {

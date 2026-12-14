@@ -1,6 +1,7 @@
 """do_analytics — группировки, корреляции, временные ряды, Парето."""
 from __future__ import annotations
 
+import re
 import statistics
 from redcat.data.do_core import AGGREGATIONS, AGGREGATION_LABELS, DataError, _check_columns, _col_sql, _safe_ident, connect_ro
 from redcat.data.do_query import build_where
@@ -113,6 +114,84 @@ GRANULARITY = {
 }
 
 
+# Бакет от КАНОНИЧЕСКОЙ даты «ГГГГ-ММ-ДД»: выражение подставляется вместо {d}.
+# Смысл в том, чтобы гранулярность и формат даты были независимы — иначе
+# «по неделям» для колонки «ДД.ММ.ГГГГ» считает неделю по первым символам.
+_BUCKET = {
+    "day": "substr({d}, 1, 10)",
+    "month": "substr({d}, 1, 7)",
+    "year": "substr({d}, 1, 4)",
+    "week": "strftime('%Y-W%W', {d})",
+}
+
+# Бакет для того, что датой не является: строки обязаны остаться видимыми,
+# а не молча выпасть из ряда (в прошлой версии их отсекал WHERE).
+NOT_A_DATE = "не дата"
+
+# Строгий ISO («2026-01-02», опционально со временем в хвосте) — единственный
+# вид, который резать подстрокой безопасно. «2026-1-2» уже нет: substr(…,1,7)
+# даст «2026-1-», и месяц разъедется на два бакета.
+_PROBE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([T. ]|\s*$)")
+# Русский формат «ДД.ММ.ГГГГ» (разделители любые) — требует нормализатора.
+_PROBE_DMY_RE = re.compile(r"^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}")
+
+
+def _detect_date_format(values) -> str:
+    """Формат дата-колонки по выборке: iso | dmy | mixed | none.
+
+    Определяем ОДИН раз на колонку, а не для каждой строки: у движка обязан
+    быть один ответ на вопрос «как крошить период», иначе части ряда считаются
+    по разным правилам. Всё, что не строгий ISO, уходит на нормализатор,
+    поэтому «смешанный» и «не дата» здесь — про выбор выражения, а не про то,
+    что строку выбросили.
+    """
+    iso = dmy = junk = 0
+    for v in values:
+        if v is None:
+            continue
+        text = str(v).strip()
+        if not text:
+            continue
+        if _PROBE_ISO_RE.match(text):
+            iso += 1
+        elif _PROBE_DMY_RE.match(text):
+            dmy += 1
+        else:
+            junk += 1
+    if iso and not dmy and not junk:
+        return "iso"
+    if dmy and not iso and not junk:
+        return "dmy"
+    if iso or dmy:
+        return "mixed"
+    return "none"
+
+
+DATE_FORMAT_LABELS = {
+    "iso": "ISO (ГГГГ-ММ-ДД)",
+    "dmy": "ДД.ММ.ГГГГ",
+    "mixed": "смешанные форматы даты",
+    "none": "дат в колонке не найдено",
+}
+
+
+def _date_expr(conn, table, date_field, where, args) -> tuple:
+    """(выражение_канонической_даты, определённый_формат) для колонки с датой.
+
+    Колонка, где всё уже ISO, остаётся на дешёвом пути — обычная подстрока,
+    как было раньше. Как только в выборке появляется хоть один «02.01.2026»,
+    включается DATEKEY: без него один и тот же день резался на два периода.
+    """
+    col = f'"{_safe_ident(date_field)}"'
+    rows = conn.execute(
+        f'SELECT DISTINCT {col} FROM "{_safe_ident(table)}" {where} LIMIT 400',
+        args).fetchall()
+    fmt = _detect_date_format([r[0] for r in rows])
+    if fmt == "iso":
+        return f"substr(CAST({col} AS TEXT), 1, 10)", fmt
+    return f"DATEKEY({col})", fmt
+
+
 def timeseries(db_path, table, date_field, granularity="month", metric=None,
                agg="count", filters=None, match="AND", limit=400) -> dict:
     """Динамика внутри самих данных по колонке с датой.
@@ -128,8 +207,13 @@ def timeseries(db_path, table, date_field, granularity="month", metric=None,
 
     with connect_ro(db_path) as conn:
         _check_columns(conn, table, [date_field])
-        bucket = GRANULARITY[granularity][0].format(
-            col=f'"{_safe_ident(date_field)}"')
+        where, args = build_where(conn, table, filters or [], match)
+        # формат ищем по тем же строкам, которые попадут в ряд: иначе
+        # отфильтрованная выборка крошилась бы по правилу всей таблицы
+        date_expr, date_format = _date_expr(conn, table, date_field, where, args)
+        bucket = (f"COALESCE(NULLIF("
+                  f"{_BUCKET[granularity].format(d=date_expr)}, ''), "
+                  f"'{NOT_A_DATE}')")
         if agg == "count" and not metric:
             agg_sql = "COUNT(*)"
         else:
@@ -140,12 +224,9 @@ def timeseries(db_path, table, date_field, granularity="month", metric=None,
             col, num = _col_sql(conn, table, metric)
             agg_sql = AGGREGATIONS[agg].format(col=col, num=num)
 
-        where, args = build_where(conn, table, filters or [], match)
-        tail = "AND" if where else "WHERE"
         rows = conn.execute(
             f'SELECT {bucket} AS period, {agg_sql} AS value, COUNT(*) AS rows_count '
-            f'FROM "{_safe_ident(table)}" {where} {tail} {bucket} IS NOT NULL '
-            f"AND {bucket} <> '' "
+            f'FROM "{_safe_ident(table)}" {where} '
             f'GROUP BY period ORDER BY period LIMIT ?', args + [limit]).fetchall()
 
     data = [{"period": r["period"],
@@ -153,6 +234,8 @@ def timeseries(db_path, table, date_field, granularity="month", metric=None,
              "rows_count": r["rows_count"]} for r in rows]
     return {"date_field": date_field, "granularity": granularity,
             "granularity_label": GRANULARITY[granularity][1],
+            "date_format": date_format,
+            "date_format_label": DATE_FORMAT_LABELS[date_format],
             "agg": agg, "agg_label": AGGREGATION_LABELS[agg],
             "metric": metric, "data": data}
 
@@ -177,6 +260,7 @@ def pareto(db_path, table, dimension, metric=None, agg="count",
     cumulative = 0.0
     data = []
     a_count = b_count = 0
+    a_total = 0.0
     for r in rows:
         cumulative += r["value"]
         share = 100 * r["value"] / total
@@ -184,6 +268,7 @@ def pareto(db_path, table, dimension, metric=None, agg="count",
         if cum_share <= 80:
             group = "A"
             a_count += 1
+            a_total += r["value"]
         elif cum_share <= 95:
             group = "B"
             b_count += 1
@@ -192,8 +277,19 @@ def pareto(db_path, table, dimension, metric=None, agg="count",
         data.append({dimension: r[dimension], "value": r["value"],
                      "share": round(share, 2), "cumulative": round(cum_share, 2),
                      "abc": group})
+    # в подписи — сколько класс A покрывает на самом деле. «Дают 80% объёма»
+    # при 63% человек читает как «за остальным можно не следить», а это не так;
+    # «0 из 3 групп дают 80%» при одной группе со 100% читается вовсе как сбой.
+    a_share = round(100 * a_total / total, 1)
+    if a_count:
+        summary = f"{a_count} из {len(data)} групп дают {a_share}% объёма"
+    else:
+        first = data[0]
+        summary = (f"класса A нет: одна «{first[dimension]}» сразу даёт "
+                   f"{round(first['share'])}% объёма")
     return {"dimension": dimension, "metric": metric, "agg_label": result["agg_label"],
             "total": round(total, 2), "data": data,
             "a_count": a_count, "b_count": b_count,
+            "a_share": a_share,
             "c_count": len(data) - a_count - b_count,
-            "summary": f"{a_count} из {len(data)} групп дают 80% объёма"}
+            "summary": summary}

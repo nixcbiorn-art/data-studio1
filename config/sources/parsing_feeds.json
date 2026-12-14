@@ -1,0 +1,46 @@
+[
+  {
+    "key": "parsing_feed_yandex",
+    "title": "Фиды Яндекса из ленты парсинга CRM",
+    "enabled": false,
+    "url": "{value}",
+    "split_param": "",
+    "split_url_template": "{value}",
+    "split_values_from": "crm_parsing_overview_links",
+    "split_values_field": "yandex_feed_url",
+    "split_stamp_field": "feed_url",
+    "format": "xml",
+    "xml_record_tag": "offer",
+    "parse_strategy": "xml_tag",
+    "data_path": [],
+    "total_path": [],
+    "next_link_path": [],
+    "pagination_strategy": "stop",
+    "page_size_param": "",
+    "page_number_param": "",
+    "id_field": "url",
+    "unique_key": [
+      "url",
+      "feed_url"
+    ],
+    "name_field": "url",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    },
+    "group_fields": [
+      "feed_url",
+      "category",
+      "property-type",
+      "deal-status",
+      "type"
+    ],
+    "numeric_fields": [],
+    "track_fields": [
+      "price",
+      "area",
+      "deal-status",
+      "last-update-date"
+    ],
+    "required_fields": []
+  }
+]

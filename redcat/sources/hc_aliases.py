@@ -59,7 +59,14 @@ def _read_raw() -> dict:
 
 
 def _load() -> dict:
-    """Читает hc_aliases.json. Кэш сбрасывается по mtime файла."""
+    """Читает hc_aliases.json. Кэш сбрасывается по mtime файла.
+
+    Запись, у которой после нормализации ключ совпал со значением (или одно
+    из них обратилось в пустую строку), молча не работает: сопоставление
+    и без неё сходится на одном ключе. Раньше такие записи пропадали без
+    звука — об ответвлении «миrа» с латинской r мы узнали только из
+    диагностики. Теперь о каждом съеденном правиле предупреждаем.
+    """
     global _cache, _mtime
     try:
         cur = _FILE.stat().st_mtime
@@ -68,10 +75,18 @@ def _load() -> dict:
     if _cache is None or cur != _mtime:
         raw = _read_raw()
         _cache = {}
+        dropped = []
         for k, v in raw.items():
             nk, nv = nn.normalize(k), nn.normalize(v)
             if nk and nv and nk != nv:
                 _cache[nk] = nv
+            else:
+                dropped.append((k, v))
+        if dropped:
+            _warn("записи, съеденные нормализацией (ключ == значение или "
+                  "нормализация в пустое), они не действуют: "
+                  + "; ".join(f"{k!r}→{v!r}" for k, v in dropped[:5])
+                  + (f" и ещё {len(dropped) - 5}" if len(dropped) > 5 else ""))
         _mtime = cur
     return _cache
 

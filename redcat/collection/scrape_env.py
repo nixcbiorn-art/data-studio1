@@ -112,5 +112,11 @@ try:
     elif os.environ.get("REDCAT_TOKEN"):
         _TOKEN_SOURCE = "окружение ОС"
 except ImportError:
+    # python-dotenv не установлен: имена всё равно объявляем. Иначе
+    # redcat_scraper.py падает на обратно-совместимом реэкспорте
+    # (from ... import dotenv_values) ещё до понятного сообщения
+    # о недостающих зависимостях.
+    dotenv_values = None
+    find_dotenv = None
     if _os_token_before:
         _TOKEN_SOURCE = "окружение ОС"

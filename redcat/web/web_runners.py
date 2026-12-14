@@ -92,20 +92,37 @@ RUNNER = ScraperRunner()
 #  РЕЕСТР ИНСТРУМЕНТОВ
 # ──────────────────────────────────────────────────────────────
 TOOLS = [
-    {"key": "run_all_tests", "group": "Диагностика", "title": "Прогнать все тесты",
-     "desc": "run_all_tests.py.", "script": "run_all_tests.py", "args": [],
-     "timeout": 600, "icon": "🧪"},
+    # Кнопки ведут только на скрипты, которые реально лежат в поставке:
+    # семь исторических записей (run_all_tests, check_undefined_names,
+    # walk_keys, pipeline_specs, test_draft_specs, make_release,
+    # fix_bat_encoding) указывали на файлы, которых здесь нет, и были убраны
+    # вместо «серой кнопки». Тест test_web_runners_registry_is_live следит,
+    # чтобы такое не вернулось.
     {"key": "selftest_readonly", "group": "Диагностика",
      "title": "Проверить режим «только чтение»",
      "desc": "selftest_readonly.py.", "script": "selftest_readonly.py",
      "args": [], "timeout": 120, "icon": "🔒"},
-    {"key": "check_undefined", "group": "Диагностика",
-     "title": "Найти неопределённые имена",
-     "desc": "check_undefined_names.py.", "script": "check_undefined_names.py",
-     "args": [], "timeout": 300, "icon": "🔍"},
     {"key": "check_runtime", "group": "Диагностика",
      "title": "Диагностика окружения", "desc": "check_runtime.py.",
      "script": "check_runtime.py", "args": [], "timeout": 60, "icon": "🩺"},
+    # Вход в CRM живёт отдельной страницей (/crm.html), но сами запуски —
+    # обычные скрипты реестра: кнопка «Проверить ручки» на странице берёт
+    # отсюда шаблон команды и дописывает к ней --only.
+    {"key": "crm_login_check", "group": "CRM",
+     "title": "Проверить вход в CRM",
+     "desc": "crm_login.py — логин по логину/паролю из .env; токен на экране "
+             "маскируется.", "script": "crm_login.py", "args": [],
+     "timeout": 120, "icon": "🔑"},
+    {"key": "crm_probe", "group": "CRM",
+     "title": "Посмотреть формы ответов CRM",
+     "desc": "crm_login.py --probe — структура ответов CRM-эндпоинтов (только "
+             "GET), нужна для описания источников.",
+     "script": "crm_login.py", "args": ["--probe"], "timeout": 600, "icon": "📡"},
+    {"key": "history_backfill", "group": "Данные",
+     "title": "Начать ряд заполненности из профилей",
+     "desc": "history_backfill.py — добавляет первую точку истории из уже "
+             "посчитанных профилей; повторный запуск безопасен.",
+     "script": "history_backfill.py", "args": [], "timeout": 300, "icon": "📈"},
     {"key": "scan_sources", "group": "Диагностика",
      "title": "Скан spec'ов cross_check", "desc": "scan_sources.py.",
      "script": "scan_sources.py", "args": [], "timeout": 300, "icon": "🔬"},
@@ -122,15 +139,6 @@ TOOLS = [
      "script": "source_stats.py",
      "args": ["--html", "reports/source_stats.html", "--no-open"],
      "timeout": 900, "icon": "📊"},
-    {"key": "walk_keys", "group": "Разведка API",
-     "title": "Схема ключей из samples", "desc": "walk_keys.py.",
-     "script": "walk_keys.py", "args": [], "timeout": 300, "icon": "🔑"},
-    {"key": "pipeline_specs", "group": "Разведка API",
-     "title": "Сгенерировать черновики spec", "desc": "pipeline_specs.py.",
-     "script": "pipeline_specs.py", "args": [], "timeout": 600, "icon": "⚙️"},
-    {"key": "test_drafts", "group": "Разведка API",
-     "title": "Проверить черновики spec", "desc": "test_draft_specs.py.",
-     "script": "test_draft_specs.py", "args": [], "timeout": 900, "icon": "✔️"},
     {"key": "demo_data", "group": "Данные", "title": "Создать демо-данные",
      "desc": "demo_data.py.", "script": "demo_data.py", "args": [],
      "timeout": 120, "icon": "🎲"},
@@ -166,13 +174,6 @@ TOOLS = [
     {"key": "telegram_check", "group": "Telegram",
      "title": "Проверить настройки бота", "desc": "set_telegram.py --test.",
      "script": "set_telegram.py", "args": ["--test"], "timeout": 60, "icon": "🔧"},
-    {"key": "make_release", "group": "Сборка",
-     "title": "Собрать чистый архив поставки", "desc": "make_release.py.",
-     "script": "make_release.py", "args": ["--dry-run"],
-     "timeout": 300, "icon": "📦"},
-    {"key": "fix_bat", "group": "Сборка", "title": "Привести .bat к cp866",
-     "desc": "fix_bat_encoding.py.", "script": "fix_bat_encoding.py",
-     "args": [], "timeout": 60, "icon": "🔤"},
 ]
 
 
@@ -275,6 +276,23 @@ TOOLS_RUNNER = ToolsRunner()
 
 
 def tools_list():
-    return [{"key": t["key"], "group": t["group"], "title": t["title"],
-             "desc": t["desc"], "icon": t.get("icon", "🔧"),
-             "confirm": t.get("confirm")} for t in TOOLS]
+    """Список кнопок инструмента.
+
+    `available` — файл скрипта на месте. Часть ключей исторического реестра
+    указывает на скрипты, которых в поставке нет: кнопка при этом не должна
+    притворяться рабочей, а причина («нет файла X») обязана быть видна до
+    нажатия, а не после.
+    """
+    items = []
+    for t in TOOLS:
+        script = t["script"]
+        ok = runner.script_path(script).exists()
+        item = {"key": t["key"], "group": t["group"], "title": t["title"],
+                "desc": t["desc"], "icon": t.get("icon", "🔧"),
+                "confirm": t.get("confirm"), "script": script,
+                "available": bool(ok)}
+        if not ok:
+            item["reason"] = (f"нет файла {script} — этот скрипт не входит "
+                              f"в поставку, кнопка не рабочая")
+        items.append(item)
+    return items

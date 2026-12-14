@@ -32,6 +32,73 @@ def _find_first_list_path(obj, path=()):
     return None
 
 
+# Списки в ответе API далеко не все — выдача. У фильтров, меню и справочников
+# часто тот же id/name, но нет полей недвижимости; «первый список по обходу»
+# у такого ответа указывает на фильтры, и рабочий эндпоинт выглядит пустым.
+_LIST_CORE = frozenset({"price", "price_per_unit", "area", "rooms", "complex",
+                        "developer", "floors_total", "floors", "building",
+                        "deadline", "date", "status", "decoration"})
+
+
+def _list_candidates(obj, path=(), out=None, depth=0) -> list:
+    """Все непустые списки dict-записей: [(путь, список), ...]."""
+    if out is None:
+        out = []
+    if depth > 6:
+        return out
+    if isinstance(obj, list):
+        if obj and isinstance(obj[0], dict):
+            out.append((list(path), obj))
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _list_candidates(v, path + (k,), out, depth + 1)
+    return out
+
+
+def _list_score(items: list) -> float:
+    """Насколько список похож на ВЫДАЧУ, а не на фильтры/меню.
+
+    Решает семантика полей (цена/площадь/комнаты/ЖК), объём — только как
+    слабая добавка: меню из 3000 строк не должно перевешивать фид из 20
+    квартир с ценой и площадью.
+    """
+    sample = [r for r in items[:20] if isinstance(r, dict)]
+    if not sample:
+        return -1.0
+    fields: set = set()
+    for rec in sample:
+        fields.update(flatten_record(rec).keys())
+    core = 0
+    try:
+        from redcat.data import field_semantics as fs
+        core = sum(1 for f in fields
+                   if fs.classify_full(f)[0] in _LIST_CORE)
+    except Exception:  # noqa: BLE001 — словарь опционален, объём тоже сигнал
+        core = 0
+    keysets = [frozenset(flatten_record(r).keys()) for r in sample]
+    counts: dict = {}
+    for ks in keysets:
+        counts[ks] = counts.get(ks, 0) + 1
+    dominant = max(counts, key=lambda k: (counts[k], -len(k))) if counts else frozenset()
+    same = sum(1 for ks in keysets
+               if dominant <= ks or ks <= dominant) / max(len(keysets), 1)
+    return core * 100.0 + min(len(items), 200) / 10.0 + same * 30.0
+
+
+def _find_best_list_path(obj):
+    """Путь к списку, который выглядит выдачей; первый — как фолбэк."""
+    candidates = _list_candidates(obj)
+    if not candidates:
+        return _find_first_list_path(obj)
+    best_path, best = None, None
+    for path, items in candidates:
+        score = _list_score(items)
+        if best is None or score > best:
+            best_path, best = path, score
+    return best_path
+
+
 def _find_key_path(obj, predicate, path=()):
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -125,13 +192,16 @@ def _detect_parse_strategy(sample) -> str:
     if isinstance(sample, (dict, list)):
         return "json_path"
     if isinstance(sample, (bytes, bytearray)):
-        text = sample.decode("utf-8", errors="replace")
+        # utf-8-sig снимает BOM в начале байтового образца: иначе XML-фид
+        # с BOM не «начинается с <» и получает json_path (P5).
+        text = sample.decode("utf-8-sig", errors="replace")
     elif isinstance(sample, str):
         text = sample
     else:
         return "json_path"
 
-    head = text.lstrip()[:200]
+    # BOM может прийти и строкой (str.lstrip() его не считает пробелом).
+    head = text.lstrip("\ufeff \t\r\n")[:200]
     if not head.startswith("<"):
         return "json_path"
     if "__NEXT_DATA__" in text:
@@ -159,7 +229,7 @@ def suggest_spec(url: str, sample_json=None, key: str = "", title: str = "",
     if spec["parse_strategy"] == "xml_tag":
         spec["format"] = "xml"
         spec["xml_record_tag"] = _detect_xml_record_tag(sample_json)
-    data_path = _find_first_list_path(sample_json)
+    data_path = _find_best_list_path(sample_json)
     if data_path is None:
         data_path = []
     spec["data_path"] = data_path

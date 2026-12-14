@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import sqlite3
 import time
 from datetime import datetime
@@ -92,9 +94,149 @@ CREATE TABLE IF NOT EXISTS api_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON api_audit(id DESC);
 
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-"""
+/* ---- сохранённые SQL-запросы (SQL-консоль была одноразовой) ---- */
+CREATE TABLE IF NOT EXISTS saved_queries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    db TEXT NOT NULL,
+    sql TEXT NOT NULL,
+    note TEXT,
+    ts TEXT,
+    last_run TEXT,
+    runs INTEGER NOT NULL DEFAULT 0
+);
 
+/* ---- именованные снимки данных: «как было 3 октября» ---- */
+CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    source TEXT,
+    db TEXT,
+    key_field TEXT,
+    rows_total INTEGER NOT NULL DEFAULT 0,
+    capped INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT,
+    note TEXT
+);
+CREATE TABLE IF NOT EXISTS snapshot_rows (
+    snapshot_id INTEGER NOT NULL,
+    idx INTEGER NOT NULL,
+    key TEXT,
+    data TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_snaprow ON snapshot_rows(snapshot_id, idx);
+CREATE INDEX IF NOT EXISTS idx_snapkey ON snapshot_rows(snapshot_id, key);
+
+/* ---- объявленные связи между таблицами (join, которого не было) ---- */
+CREATE TABLE IF NOT EXISTS links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    left_source TEXT NOT NULL,
+    left_field TEXT NOT NULL,
+    right_source TEXT NOT NULL,
+    right_field TEXT NOT NULL,
+    note TEXT,
+    ts TEXT
+);
+
+/* ---- обработка записей: ответственный, статус, срок ---- */
+CREATE TABLE IF NOT EXISTS record_workflow (
+    source TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    status TEXT,
+    assignee TEXT,
+    due TEXT,
+    note TEXT,
+    ts TEXT,
+    PRIMARY KEY (source, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wf_status ON record_workflow(source, status);
+CREATE INDEX IF NOT EXISTS idx_wf_due ON record_workflow(due);
+
+/* ---- правила оповещений: «сообщите, если X» ----
+   kind: rows | filled | value | stale | sql
+   last_state: ok | fired | broken | empty — та же честная шкала, что и в
+   остальной студии: «пусто» ≠ «сломалось». */
+CREATE TABLE IF NOT EXISTS alert_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    source TEXT,
+    field TEXT,
+    agg TEXT,
+    op TEXT NOT NULL DEFAULT 'lt',
+    value REAL,
+    unit TEXT,
+    cron TEXT,
+    sql TEXT,
+    interval_minutes INTEGER NOT NULL DEFAULT 60,
+    channels TEXT NOT NULL DEFAULT 'stream',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT,
+    ts TEXT,
+    last_run TEXT,
+    last_state TEXT,
+    last_value TEXT,
+    last_text TEXT,
+    fires INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_alert_enabled ON alert_rules(enabled);
+
+/* ---- журнал оповещений: что сработало и ушло ли ---- */
+CREATE TABLE IF NOT EXISTS alert_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id INTEGER NOT NULL,
+    ts TEXT NOT NULL,
+    state TEXT NOT NULL,
+    value TEXT,
+    message TEXT,
+    delivered TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_alert_event ON alert_events(rule_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_event_ts ON alert_events(id DESC);
+
+/* ---- словарь полей: чем является колонка, а не как она называется ---- */
+CREATE TABLE IF NOT EXISTS field_dictionary (
+    source TEXT NOT NULL,
+    field TEXT NOT NULL,
+    title TEXT,
+    description TEXT,
+    owner TEXT,
+    updated TEXT,
+    PRIMARY KEY (source, field)
+);
+
+/* ---- печатные отчёты: несколько сохранённых запросов одной страницей А4.
+   blocks — JSON: [{"query_id": 3}, {"db": "stats", "sql": "SELECT …"}].
+   Состав проверяется на guard при сохранении: в отчёт нельзя положить
+   DELETE, даже «только сохранить и потом посмотреть». ---- */
+CREATE TABLE IF NOT EXISTS print_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    title TEXT,
+    note TEXT,
+    blocks TEXT NOT NULL,
+    ts TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+/* ---- сегменты: названные наборы условий по настоящей схеме таблицы.
+   Хранится не SQL, а сами условия (`filters` — JSON вида
+   [{"field","op","value"}]) и способ их связки: сегмент пересчитывается
+   завтра по новой схеме и честен тем, что поле могло исчезнуть. ---- */
+CREATE TABLE IF NOT EXISTS segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    db TEXT NOT NULL,
+    source TEXT NOT NULL,
+    filters TEXT NOT NULL,
+    match TEXT NOT NULL DEFAULT 'AND',
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+"""
 # Флаги записи: звезда (следить) и скрытие (не мешать в выдаче)
 FLAG_STAR = "star"
 FLAG_HIDDEN = "hidden"
@@ -105,8 +247,41 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def connect(path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path), timeout=15)
+class _ClosingConnection(sqlite3.Connection):
+    """`with conn` теперь ещё и закрывает соединение.
+
+    Штатный контекст sqlite3 только коммитит/откатывает, а дескрипторы
+    держались до GC (ResourceWarning'и, лишние WAL-хэндлы). Все места
+    модуля используют форму `with connect(...) as conn` — factory чинит
+    их одним местом, вне with-блоков соединений в модуле нет.
+    """
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+        self.close()
+        return False
+
+
+def connect(path, ro: bool = False) -> sqlite3.Connection:
+    """Открывает базу приложения.
+
+    `ro=True` — соединение строго на чтение: чужой читатель (стенд
+    контент-менеджера) не должен ни менять строки, ни участвовать в
+    чекпоинте WAL. Файл при этом обязан существовать, иначе SQLite даёт
+    `unable to open database file`.
+    """
+    if ro:
+        conn = sqlite3.connect(f"file:{str(path).replace(chr(92), '/')}"
+                               f"?mode=ro", uri=True, timeout=15)
+        conn.row_factory = sqlite3.Row
+        return conn
+    conn = sqlite3.connect(str(path), timeout=15, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
@@ -184,18 +359,27 @@ def revert_scope(path, source, record_id=None, field=None) -> int:
         return cur.rowcount
 
 
-def overlay_for(path, source, record_ids) -> dict:
-    """{record_id: {field: new_value}} — активные правки для набора записей."""
+def overlay_for(path, source, record_ids, ro: bool = False) -> dict:
+    """{record_id: {field: new_value}} — активные правки для набора записей.
+
+    `ro=True` читает строго на чтение — так стенд смотрит на слой студии,
+    не открывая её базу на запись.
+    """
     ids = [str(r) for r in record_ids if r is not None]
     if not ids:
         return {}
     out: dict = {}
-    with connect(path) as conn:
+    with contextlib.closing(connect(path, ro=ro)) as conn:
         for chunk in _chunks(ids, 400):
             marks = ",".join("?" for _ in chunk)
+            # ORDER BY обязателен: без него побеждает случайная строка, если
+            # по одной (record_id, field) вдруг активны несколько правок.
+            # Поздняя строка (больше id / свежее ts) идёт последней и
+            # перезаписывает прежнюю — победитель детерминирован.
             rows = conn.execute(
                 f"SELECT record_id, field, new_value FROM edits WHERE active=1 "
-                f"AND source=? AND record_id IN ({marks})", [source] + chunk)
+                f"AND source=? AND record_id IN ({marks}) ORDER BY ts, id",
+                [source] + chunk)
             for r in rows:
                 out.setdefault(r["record_id"], {})[r["field"]] = r["new_value"]
     return out
@@ -394,14 +578,18 @@ def delete_computed(path, source, name) -> None:
 def log_api(path, method, url, status, ms, note="") -> None:
     """Пишет строку в журнал. Вызывается из api_guard на каждый запрос."""
     try:
-        with connect(path) as conn:
+        with contextlib.closing(connect(path)) as conn:
             conn.execute(
                 "INSERT INTO api_audit (ts, method, url, status, ms, note) "
                 "VALUES (?,?,?,?,?,?)",
                 (_now(), method, url[:600], status, ms, note))
             conn.commit()
-    except sqlite3.Error:
-        pass  # журнал не должен мешать сбору данных
+    except sqlite3.Error as e:
+        # журнал не должен мешать сбору данных — но и молча терять сбой
+        # нельзя: хотя бы сигнал в лог (stderr/logging), чтобы неисправность
+        # было видно
+        logging.warning("Не удалось записать строку в журнал API (%s %s): %s",
+                        method, url[:120], e)
 
 
 def list_api_log(path, limit=300, only_blocked=False) -> list:
@@ -446,19 +634,27 @@ def search_available(path) -> bool:
         return False
 
 
-def rebuild_search_index(path, documents) -> int:
-    """documents — итератор кортежей (source, record_id, title, body)."""
-    with connect(path) as conn:
+def rebuild_search_index(path, documents, chunk=500) -> int:
+    """documents — итератор кортежей (source, record_id, title, body).
+
+    Индекс перестраивается пачками с commit между ними: раньше вся
+    перестройка (DROP + CREATE + все вставки) держала write-lock до самого
+    конца, и конкурентные set_edit на большом корпусе ловили SQLITE_BUSY.
+    Пауза между пачками отпускает lock — чужая транзакция успевает вписаться.
+    """
+    with contextlib.closing(connect(path)) as conn:
         conn.execute("DROP TABLE IF EXISTS search_idx")
         conn.execute("CREATE VIRTUAL TABLE search_idx USING fts5("
                      "source UNINDEXED, record_id UNINDEXED, title, body, "
                      "tokenize='unicode61 remove_diacritics 2')")
+        conn.commit()  # отпустили lock после DDL
         count = 0
         batch = []
         for doc in documents:
             batch.append(doc)
-            if len(batch) >= 1000:
+            if len(batch) >= chunk:
                 conn.executemany("INSERT INTO search_idx VALUES (?,?,?,?)", batch)
+                conn.commit()  # lock держим только в пределах одной пачки
                 count += len(batch)
                 batch = []
         if batch:
@@ -550,6 +746,8 @@ def stats(path) -> dict:
 
 
 if __name__ == "__main__":  # быстрый ручной прогон
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     import tempfile
     from pathlib import Path
     p = Path(tempfile.mkdtemp()) / "studio.db"

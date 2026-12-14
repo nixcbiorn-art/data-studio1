@@ -26,6 +26,21 @@ def register_parser(name: str):
     return deco
 
 
+def _json_body(raw):
+    """bytes/str → разобранный JSON; готовый dict/list проходит как есть."""
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            return json.loads(raw.decode("utf-8", errors="replace"))
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"ответ не разобрался как JSON: {e}") from e
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"ответ не разобрался как JSON: {e}") from e
+    return raw
+
+
 def _xml_elem_to_dict(elem):
     """XML-элемент → dict. Атрибуты и текст — на верхний уровень,
     повторяющиеся дочерние теги становятся списками, namespace срезается.
@@ -53,30 +68,64 @@ def _xml_elem_to_dict(elem):
     return result
 
 
+def _as_total(value):
+    """`total` — только число или None.
+
+    Пустой `total_path` — штатная запись «у ручки нет счётчика» (`dig` по
+    пустому пути возвращает весь ответ), а сборщик и пагинаторы сравнивают
+    `len(собранного) < total`. 21.10.2026 на CRM-ленте парсинга это кончилось
+    `TypeError: '<' not supported between 'int' and 'dict'` — прогон упал на
+    втором источнике, спустя два часа после того, как ЖК уже был собран.
+    Числовые строки ("1986") приводим, всё остальное — None: честное «не
+    знаем», а не словарь в арифметике.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip().replace(" ", "").replace("\xa0", "")
+        return int(text) if text.lstrip("-").isdigit() else None
+    return None
+
+
 @register_parser("json_path")
 def _parse_json_path(raw, spec):
     """По умолчанию для JSON: массив записей берётся по spec.data_path."""
-    if isinstance(raw, (bytes, bytearray)):
-        try:
-            data = json.loads(raw.decode("utf-8", errors="replace"))
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"ответ не разобрался как JSON: {e}") from e
-    elif isinstance(raw, str):
-        try:
-            data = json.loads(raw)
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"ответ не разобрался как JSON: {e}") from e
-    else:
-        data = raw
+    data = _json_body(raw)
 
     items = dig(data, spec.data_path)
     if not isinstance(items, list):
         items = []
     return {
         "items": items,
-        "total": dig(data, spec.total_path),
+        "total": _as_total(dig(data, spec.total_path)),
         "raw": data,
     }
+
+
+@register_parser("json_object")
+def _parse_json_object(raw, spec):
+    """Один объект по data_path → одна строка (CRM `/api/tasks/counters`).
+
+    `json_path` на таком ответе даёт пустой список: dig() находит словарь, а
+    сборщик требует список — прогон выглядел бы как «0 записей» на живой
+    ручке. Здесь словарь кладётся в список сам, а preprocess (`crm_counters_row`)
+    добавляет строке первичный ключ. Если ручка однажды вернёт список —
+    он берётся как есть, чтобы спека не сломалась молча.
+    """
+    data = _json_body(raw)
+    obj = dig(data, spec.data_path)
+    if isinstance(obj, dict):
+        items = [obj]
+    elif isinstance(obj, list):
+        items = obj
+    else:
+        items = []
+    return {"items": items, "total": _as_total(dig(data, spec.total_path)),
+            "raw": data}
 
 
 @register_parser("xml_tag")
@@ -109,7 +158,7 @@ def _parse_next_data(raw, spec):
     else:
         items = dig(raw, spec.data_path)
         return {"items": items if isinstance(items, list) else [],
-                "total": dig(raw, spec.total_path), "raw": raw}
+                "total": _as_total(dig(raw, spec.total_path)), "raw": raw}
 
     marker = spec.parse_hint or "__NEXT_DATA__"
     pattern = (r'<script[^>]+id=["\']' + re.escape(marker)
@@ -126,7 +175,8 @@ def _parse_next_data(raw, spec):
     items = dig(data, spec.data_path)
     if not isinstance(items, list):
         items = []
-    return {"items": items, "total": dig(data, spec.total_path), "raw": data}
+    return {"items": items, "total": _as_total(dig(data, spec.total_path)),
+            "raw": data}
 
 
 @register_parser("embedded_json")
@@ -161,7 +211,8 @@ def _parse_embedded_json(raw, spec):
     items = dig(data, spec.data_path)
     if not isinstance(items, list):
         items = []
-    return {"items": items, "total": dig(data, spec.total_path), "raw": data}
+    return {"items": items, "total": _as_total(dig(data, spec.total_path)),
+            "raw": data}
 
 
 @register_parser("json_ld")

@@ -1,41 +1,47 @@
 """
 Автоматическое сопоставление названий ЖК между источниками.
 ============================================================
-Читает spec'и в sources/ и sources_external/, находит источники с
-cross_check, берёт из них пары (левая таблица, правая таблица), собирает
-уникальные названия ЖК с обеих сторон, нормализует их и ищет совпадения.
+Пары берутся из `cross_check` в описаниях источников (или из всех колонок с
+названием при --all), сопоставляет их name_normalizer.auto_aliases: взаимный
+лучший кандидат, маржа до второго, сверка по числу строк, отдельный список
+неоднозначных.
 
-    python -m redcat.tools.match_complex_names               # только отчёт, без записи
-    python -m redcat.tools.match_complex_names --write       # записать новые пары в файл
+Записывается только то, что проходит три проверки:
+  1. нормализованные ключ и значение различны (иначе запись ничего не делает);
+  2. после добавления пары canon(ключ) == canon(значение) — словарь сходится,
+     как того требует tests/test_hc_aliases.py;
+  3. пара не конфликтует с уже записанным алиасом.
+Прочее показывается как список на ручную проверку, не как факт.
+
+    python -m redcat.tools.match_complex_names              # отчёт, без записи
+    python -m redcat.tools.match_complex_names --write      # сохранить прошедшее проверку
+    python -m redcat.tools.match_complex_names --all        # искать и вне cross_check
     python -m redcat.tools.match_complex_names --min-score 0.85
-
-Уже существующие в hc_aliases.json пары не перезаписываются.
 """
 from __future__ import annotations
 
 from redcat.core import paths
 import argparse
 import json
-import re
 import sqlite3
 import sys
-from difflib import SequenceMatcher
 from pathlib import Path
 
 BASE = paths.ROOT
 sys.path.insert(0, str(BASE))
 
-from redcat.data import dataops
+from redcat.core import safe_stdout
+safe_stdout.enable()
+
+from redcat.data import dataops, field_semantics
 from redcat.sources import hc_aliases
-from redcat.sources import name_normalizer
+from redcat.sources import name_normalizer as nnorm
 from redcat.sources import registry as src
 
 EXT_DB = BASE / "reports" / "external_data.db"
 RED_DB = BASE / "reports" / "redcat_data.db"
 OUT_FILE = paths.CONFIG_DIR / "hc_aliases.json"
-
-def sim(a: str, b: str) -> float:
-    return name_normalizer.similarity(a, b)[0]
+RED_TABLE = "housing_complexes"
 
 
 def db_for(table: str) -> Path:
@@ -46,38 +52,76 @@ def db_for(table: str) -> Path:
     return EXT_DB if table in names else RED_DB
 
 
-def unique_names(table: str, column: str) -> set[str]:
+def names_with_counts(table: str, column: str):
+    """Уникальные названия и сколько строк каждое занимает.
+
+    Число строк нужно авто-сопоставлению: «Кутузовская миля» из 6 строк и та же
+    из 60 — это разные ситуации, и по разнице счётчиков видно, что сливать
+    нельзя (или наоборот — что это один и тот же объект).
+    """
     db = db_for(table)
+    # Литерал пустой строки собирается через chr(39): апострофы внутри
+    # f-строки склеивались с закрывающей кавычкой, и SQL приходил обрезанным
+    q = chr(39)
+    sql = ('SELECT "' + column + '", COUNT(*) FROM "' + table + '"'
+           ' WHERE "' + column + '" IS NOT NULL'
+           ' AND TRIM("' + column + '") != ' + q + q +
+           ' GROUP BY "' + column + '"')
     try:
         with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
-            rows = conn.execute(
-                f'SELECT DISTINCT "{column}" FROM "{table}" '
-                f'WHERE "{column}" IS NOT NULL AND "{column}" != \'\''
-            ).fetchall()
+            rows = conn.execute(sql).fetchall()
     except sqlite3.Error as e:
         print(f"  ⚠️ {table}.{column}: {e}")
-        return set()
-    return {r[0] for r in rows}
+        return {}, {}
+    names = {r[0] for r in rows}
+    return names, dict(rows)
 
 
-def pairs_from_specs() -> list[tuple]:
-    """Все пары (left_table, left_col, right_table, right_col) из cross_check."""
-    src.load_from_dir(paths.SOURCES_DIR)
-    src.load_from_dir(paths.SOURCES_EXT_DIR)
+def name_columns(table: str) -> list:
+    """Колонки, которые словарь считает названием сущности."""
+    db = db_for(table)
+    try:
+        cols = [c["name"] for c in dataops.columns(db, table)]
+    except dataops.DataError:
+        return []
     out = []
-    for key, spec in ((s.key, s) for s in src.all_sources()):
-        cc = getattr(spec, "cross_check", None) or {}
-        if not cc:
+    for c in cols:
+        cat = field_semantics.classify(c)
+        # Колонки ФОРМЫ значения (слаг, ссылка, фото) названные похожи на
+        # название ЖК, но это не два имени одного объекта — сопоставлять их
+        # между источниками нельзя.
+        if cat in ("slug", "url", "images", "phone", "email", "attachment"):
             continue
-        left_col = cc.get("on_left")
-        right_table = cc.get("with_table")
-        right_col = cc.get("on_right")
-        if left_col and right_table and right_col:
-            out.append((key, left_col, right_table, right_col))
+        if cat in ("name_field", "complex"):
+            out.append(c)
     return out
 
 
-def load_existing_aliases() -> dict:
+def pairs_from_specs(all_names: bool = False) -> list:
+    """Пары (левая таблица, колонка, правая таблица, колонка)."""
+    src.load_from_dir(paths.SOURCES_DIR)
+    src.load_from_dir(paths.SOURCES_EXT_DIR)
+    out, seen = [], set()
+    for spec in src.all_sources(include_disabled=True):
+        cc = getattr(spec, "cross_check", None) or {}
+        left_col, right_t, right_c = (cc.get("on_left"), cc.get("with_table"),
+                                      cc.get("on_right"))
+        if left_col and right_t and right_c and (spec.key, left_col) not in seen:
+            seen.add((spec.key, left_col))
+            out.append((spec.key, left_col, right_t, right_c))
+    if all_names:
+        for spec in src.all_sources(include_disabled=True):
+            if spec.key == RED_TABLE:
+                continue
+            for col in name_columns(spec.key):
+                if (spec.key, col, RED_TABLE, "name") in seen:
+                    continue
+                seen.add((spec.key, col, RED_TABLE, "name"))
+                out.append((spec.key, col, RED_TABLE, "name"))
+    return out
+
+
+def load_existing() -> dict:
     if not OUT_FILE.exists():
         return {}
     try:
@@ -86,95 +130,107 @@ def load_existing_aliases() -> dict:
         return {}
 
 
+def passes_gate(k: str, v: str, merged: dict):
+    """Гигиена записи: пары должны сходиться по canon и не быть тавтологией."""
+    nk, nv = hc_aliases.normalize(k), hc_aliases.normalize(v)
+    if not nk or not nv:
+        return False, "пусто после нормализации"
+    if nk == nv:
+        return False, "нормализация съедает разницу"
+    test = dict(merged)
+    test[nk] = nv
+    if nnorm.canon(k, test) != nnorm.canon(v, test):
+        return False, ("не сходится: %r ≠ %r"
+                       % (nnorm.canon(k, test), nnorm.canon(v, test)))
+    conflict = nnorm.canon(v, merged)
+    for ek, ev in merged.items():
+        if nnorm.canon(ek, merged) == nnorm.canon(k, test) and ev != conflict:
+            return False, "конфликт с %r" % ek
+    return True, ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--write", action="store_true",
-                    help="записать новые пары в hc_aliases.json")
-    ap.add_argument("--min-score", type=float, default=0.85,
-                    help="минимальная схожесть для fuzzy-кандидата (0..1)")
+                    help="записать прошедшие проверку пары")
+    ap.add_argument("--all", action="store_true",
+                    help="искать соответствия и у источников без cross_check")
+    ap.add_argument("--min-score", type=float, default=0.9)
     args = ap.parse_args()
 
-    pairs = pairs_from_specs()
+    existing = load_existing()
+    pairs = pairs_from_specs(args.all)
     if not pairs:
-        print("Не нашлось ни одной пары с cross_check.")
+        print("Не нашлось ни одной пары источников.")
         return 1
-
-    existing = load_existing_aliases()
-    print(f"Пар источников: {len(pairs)}  ·  уже в файле: {len(existing)}\n")
-
-    proposed: dict[str, str] = {}
-
-    for left_t, left_c, right_t, right_c in pairs:
-        print(f"{'='*70}")
-        print(f"  {left_t}.{left_c}  ↔  {right_t}.{right_c}")
-        print(f"{'='*70}")
-
-        left_names = unique_names(left_t, left_c)
-        right_names = unique_names(right_t, right_c)
-        if not left_names or not right_names:
-            print(f"  ⚠️ нет данных: слева {len(left_names)}, справа {len(right_names)}\n")
-            continue
-
-        left_norm = {hc_aliases.normalize(n): n for n in left_names}
-        right_norm = {hc_aliases.normalize(n): n for n in right_names}
-
-        exact = set(left_norm) & set(right_norm)
-        only_left = set(left_norm) - set(right_norm)
-        only_right = set(right_norm) - set(left_norm)
-
-        print(f"  Слева: {len(left_names)}  ·  Справа: {len(right_names)}  ·  "
-              f"совпадает без алиасов: {len(exact)}")
-
-        fuzzy = []
-        for lk in only_left:
-            if lk in existing:
-                # уже есть правило — проверим, что оно на что-то указывает
-                continue
-            best, score = None, 0.0
-            for rk in only_right:
-                s = sim(lk, rk)
-                if s > score:
-                    best, score = rk, s
-            if best and score >= args.min_score:
-                fuzzy.append((lk, best, score, left_norm[lk], right_norm[best]))
-
-        fuzzy.sort(key=lambda x: -x[2])
-
-        if fuzzy:
-            print(f"  Кандидаты на алиас ({len(fuzzy)}):")
-            for lk, rk, score, orig_l, orig_r in fuzzy:
-                marker = "✅" if score >= 0.95 else "⚠️ " if score >= args.min_score else "  "
-                print(f"    {marker} {int(score*100):>3}%  "
-                      f"«{orig_l}»  →  «{orig_r}»")
-                proposed[lk] = rk
-        else:
-            print("  Неоднозначных пар не найдено.")
-        print()
-
-    if not proposed:
-        print("Нечего записывать — всё уже покрыто или совпадений нет.")
-        return 0
-
-    new_aliases = {k: v for k, v in proposed.items() if k not in existing}
-    print(f"{'='*70}")
-    print(f"  Всего предложено: {len(proposed)}  ·  новых: {len(new_aliases)}")
-    print(f"{'='*70}")
-    for k, v in new_aliases.items():
-        print(f"  {k!r}: {v!r},")
-
-    if not args.write:
-        print("\n(запустите с --write, чтобы сохранить)")
-        return 0
+    print(f"Пар источников: {len(pairs)}  ·  алиасов в словаре: {len(existing)}\n")
 
     merged = dict(existing)
-    merged.update(new_aliases)
+    total_auto = total_ok = total_review = total_reject = 0
+    rejected, review = [], []
+
+    for left_t, left_c, right_t, right_c in pairs:
+        l_names, l_counts = names_with_counts(left_t, left_c)
+        r_names, r_counts = names_with_counts(right_t, right_c)
+        if not l_names or not r_names:
+            print(f"  ⚠️ {left_t}.{left_c} ↔ {right_t}.{right_c}: данных нет")
+            continue
+        res = nnorm.auto_aliases(l_names, r_names, min_score=args.min_score,
+                                 existing=merged, left_counts=l_counts,
+                                 right_counts=r_counts)
+        al = res["aliases"]
+        exact = sum(1 for k, v in al.items() if k == v)
+        print(f"{'=' * 72}")
+        print(f"  {left_t}.{left_c}  ↔  {right_t}.{right_c}")
+        print(f"  слева {len(l_names)} · справа {len(r_names)} · "
+              f"принято авто: {len(al) - exact} · подсказок: {len(res['suggest'])} · "
+              f"неоднозначных: {len(res['ambiguous'])}")
+        total_auto += len(al) - exact
+        for k, v in sorted(al.items()):
+            if k == v:
+                continue
+            ok, why = passes_gate(k, v, merged)
+            if ok:
+                merged[k] = v
+                total_ok += 1
+                print(f"    + {k!r} → {v!r}")
+            else:
+                total_reject += 1
+                rejected.append((left_t, right_t, k, v, why))
+        for item in res["suggest"][:40]:
+            total_review += 1
+            review.append((left_t, right_t) + tuple(item[:3]))
+        print()
+
+    new = {k: v for k, v in merged.items() if k not in existing}
+    print(f"{'=' * 72}")
+    print(f"  принято и записываемо: {total_ok} · отклонено проверкой: {total_reject} · "
+          f"на ручную проверку: {total_review}")
+    for lt, rt, k, v, why in rejected[:25]:
+        print(f"    ✗ {lt}→{rt}: {k!r} → {v!r} — {why}")
+    if review:
+        print("    кандидаты, требующие решения человеком (первые 15):")
+        for lt, rt, lk, rk, score in review[:15]:
+            print(f"      {float(score or 0) * 100:>3.0f}%  {lt}→{rt}: "
+                  f"{str(lk)[:34]!r} → {str(rk)[:34]!r}")
+
+    if not new:
+        print("\nНовых валидных пар нет.")
+        return 0
+    if not args.write:
+        print("\n(запустите с --write, чтобы сохранить)\n"
+              f"  было: {len(existing)} · станет: {len(merged)}")
+        return 0
+
     OUT_FILE.write_text(json.dumps({
-        "_comment": "Соответствия названий ЖК между источниками. "
-                    "Ключ и значение нормализованы (см. hc_aliases.normalize).",
+        "_comment": "Соответствия названий ЖК между источниками. Ключ и значение"
+                    " нормализованы; добавлены только пары, которые сходятся по"
+                    " canon (проверяет tests/test_hc_aliases.py).",
         "aliases": merged,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n✅ Записано в {OUT_FILE.name}: +{len(new_aliases)} пар.")
-    print("   Перезапустите studio.py, чтобы приложение подхватило изменения.")
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"\n✅ Записано в {OUT_FILE.name}: +{len(new)} пар "
+          f"(было {len(existing)}, стало {len(merged)}).")
+    print("   Перезапустите studio.py, чтобы приложение подхватило словарь.")
     return 0
 
 

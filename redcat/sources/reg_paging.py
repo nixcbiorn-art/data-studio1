@@ -41,11 +41,19 @@ def set_query_param(url: str, name: str, value) -> str:
 
 
 def _paginated_url(current_url, spec, page_number, collected):
-    """Стандартная «следующая страница»: page_size + (номер или offset)."""
+    """Стандартная «следующая страница»: page_size + (номер или offset).
+
+    Пустые имена параметров = источник сам несёт пагинацию в URL
+    (JSON-параметр и т.п.) — ничего не дописываем, чтобы не плодить
+    игнорируемые сервером «пустые» query-ключи (см. fetch_pages).
+    """
     is_offset = "offset" in (spec.page_number_param or "").lower()
     value = collected if is_offset else page_number + 1
-    url = set_query_param(current_url, spec.page_size_param, spec.page_size)
-    url = set_query_param(url, spec.page_number_param, value)
+    url = current_url
+    if spec.page_size_param:
+        url = set_query_param(url, spec.page_size_param, spec.page_size)
+    if spec.page_number_param:
+        url = set_query_param(url, spec.page_number_param, value)
     return url
 
 

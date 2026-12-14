@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>RedCat CRM · вход и сбор</title>
+<link rel="stylesheet" href="/_nav.css">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --panel2:#1e222b;
+          --fg:#e6e8ec; --dim:#8b93a7; --accent:#4c8dff;
+          --ok:#3ddc84; --warn:#ffb347; --err:#ff5f6d; --line:#262b36; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f5f8; --panel:#fff; --panel2:#f0f2f7;
+            --fg:#1b1f27; --dim:#5b6376; --line:#dfe3ec; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  header { display:flex; align-items:baseline; gap:16px; flex-wrap:wrap;
+           margin-bottom:20px; }
+  header h1 { font-size: 20px; margin: 0; }
+  header .sub { color: var(--dim); font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing:.05em;
+              color: var(--dim); margin: 0 0 14px; font-weight: 600; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+         margin-top: 12px; }
+  .row.tight { margin-top: 0; }
+  button { background: var(--panel2); border: 1px solid var(--line); color: var(--fg);
+           padding: 7px 14px; border-radius: 6px; cursor: pointer; font: inherit;
+           font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color:#fff; }
+  button.primary:hover { background: #5a97ff; }
+  button.danger:hover { border-color: var(--err); color: var(--err); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  label.field { display: flex; flex-direction: column; gap: 5px;
+                color: var(--dim); font-size: 12px; }
+  input[type=text], input[type=password], input[type=url] {
+    background: var(--panel2); border: 1px solid var(--line); color: var(--fg);
+    padding: 7px 9px; border-radius: 6px; font: inherit; font-size: 13px;
+    min-width: 0; }
+  input:focus { outline: none; border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+          gap: 10px 18px; }
+  .grid > div { min-width: 0; }
+  .grid .k { color: var(--dim); font-size: 11.5px; text-transform: uppercase;
+             letter-spacing: .04em; display: block; }
+  .grid .v { display: block; font-size: 13.5px; margin-top: 2px;
+             word-break: break-word; }
+  .banner { padding: 11px 14px; border-radius: 8px; border: 1px solid var(--line);
+            background: var(--panel2); font-size: 13.5px; display: flex;
+            gap: 10px; align-items: center; }
+  .banner.ok { border-color: rgba(61,220,132,.45); background: rgba(61,220,132,.08); }
+  .banner.warn { border-color: rgba(255,179,71,.45); background: rgba(255,179,71,.08); }
+  .banner.err { border-color: rgba(255,95,109,.45); background: rgba(255,95,109,.08); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim);
+         flex: 0 0 auto; }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  .dot.busy { background: var(--warn); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .hint { color: var(--dim); font-size: 12px; }
+  .note { margin-top: 12px; padding: 9px 12px; border-radius: 6px;
+          background: var(--panel2); border: 1px solid var(--line);
+          font-size: 12.5px; word-break: break-word; }
+  .note.err { border-color: rgba(255,95,109,.45); color: #ffb0b8; }
+  .note.ok { border-color: rgba(61,220,132,.4); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { color: var(--dim); font-size: 11.5px; text-transform: uppercase;
+       letter-spacing: .04em; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px;
+         font-size: 12px; word-break: break-all; }
+  .log { margin-top: 10px; max-height: 320px; overflow: auto; background: #0b0d11;
+         border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+         font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
+         white-space: pre-wrap; word-break: break-word; color: #cfd6e4; }
+  .log:empty { display: none; }
+  .log div { min-height: 17px; }
+  .item { display: flex; gap: 9px; align-items: baseline; padding: 5px 0;
+          border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item .u { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+             word-break: break-all; }
+  .item .n { color: var(--dim); font-size: 12px; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  @media print { .panel { break-inside: avoid; } }
+</style>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🔑 RedCat CRM и шлюз кабинета</h1>
+    <div class="sub">crm.redcat.ai — вход по логину; gw.app.redcat-infra.ru — каталог ЖК, корпуса и тарифы после переезда платформы</div>
+  </header>
+
+  <!-- СОСТОЯНИЕ ВХОДА -->
+  <div class="panel">
+    <h2>Состояние входа</h2>
+    <div id="banner" class="banner"><span class="dot"></span>Загрузка…</div>
+    <div class="note" id="cabNote" hidden></div>
+    <div class="grid" id="grid" style="margin-top:14px"></div>
+    <div class="row">
+      <button class="primary" id="btnLogin" type="button">🔑 Войти сейчас</button>
+      <button id="btnRefresh" type="button">🔄 Обновить</button>
+      <button class="danger" id="btnClear" type="button">🧹 Забыть токен</button>
+    </div>
+    <div class="note" id="loginNote" hidden></div>
+    <div class="hint" style="margin-top:10px">
+      Токен CRM живёт 12 часов, обновляемого токена (refresh) у CRM нет — при
+      истечении сборщик заходит заново сам. Значение токена на этот экран не
+      выводится: только первые 10 символов и длина.
+    </div>
+  </div>
+
+  <!-- УЧЁТНЫЕ ДАННЫЕ -->
+  <div class="panel">
+    <h2>Учётные данные CRM — файл <span id="envName">.env</span></h2>
+    <div class="row tight">
+      <label class="field" style="flex:1 1 220px">Логин CRM (REDCAT_CRM_LOGIN)
+        <input type="text" id="fLogin" autocomplete="username" spellcheck="false"
+               placeholder="ivanov@redcat.ai"></label>
+      <label class="field" style="flex:1 1 220px">Пароль (REDCAT_CRM_PASSWORD)
+        <input type="password" id="fPassword" autocomplete="new-password"
+               spellcheck="false" placeholder="••••••••"></label>
+    </div>
+    <div class="row">
+      <label class="field" style="flex:1 1 260px">Адрес сервера (REDCAT_CRM_BASE)
+        <input type="text" id="fBase" spellcheck="false"
+               placeholder="https://crm.redcat.ai"></label>
+      <label class="field" style="flex:1 1 180px">Тенант (REDCAT_CRM_TENANT_ID)
+        <input type="text" id="fTenant" spellcheck="false"
+               placeholder="обычно пусто — возьмётся из ответа"></label>
+      <button class="primary" id="btnSave" type="button">💾 Сохранить в .env</button>
+    </div>
+    <div class="row">
+      <label class="field" style="flex:1 1 260px">Токен кабинета (REDCAT_CABINET_TOKEN)
+        <input type="password" id="fCabinetToken" autocomplete="off"
+               spellcheck="false" placeholder="••••••••"></label>
+      <label class="field" style="flex:1 1 180px">Тенант кабинета (REDCAT_CABINET_TENANT_ID)
+        <input type="text" id="fCabinetTenant" spellcheck="false"
+               placeholder="по умолчанию ru-redcat"></label>
+    </div>
+    <div class="note" id="saveNote" hidden></div>
+    <div class="hint" style="margin-top:10px">
+      Пароль не показывается обратно: пустое поле означает «оставить сохранённый».
+      Пустой тенант — «брать тот, что назван в ответе входа». Файл .env лежит
+      рядом с приложением и в Git не попадает, как и кэш токена
+      <code id="cacheName">.crm_token.json</code>.
+      <br><br>
+      Токен кабинета — сеансовый ключ шлюза <code>gw.app.redcat-infra.ru</code>,
+      куда переехали данные после смерти <code>api.redcat.ai</code>. Его берут из
+      уже открытой сессии кабинета (это <code>Authorization: Bearer …</code>, не
+      JWT). Он не обязателен: каталог ЖК, корпуса и лента квартир шлюз отдаёт
+      анонимно — достаточно <code>X-Tenant-Id</code>, которое подставляется само.
+      Без токена кабинета закрыты только тарифные карты и регламенты (они
+      отвечают 401), их спеки помечены <code>"enabled": false</code>.
+    </div>
+  </div>
+
+  <!-- РУЧКИ -->
+  <div class="panel">
+    <h2>Ручки CRM — что они отдают</h2>
+    <div class="hint">
+      Проверка строгая: GET, вывод — структура ответа (поля, тип пагинации,
+      размер), а не сами данные. Это нужно, чтобы описать источники в
+      <code>config/sources/</code> без угадывания.
+    </div>
+    <div id="probeList" style="margin-top:10px">Загрузка…</div>
+    <div class="row">
+      <button id="btnProbe" type="button">📡 Пройтись по выбранным</button>
+      <button id="btnProbeAll" type="button">✅ Выбрать всё</button>
+      <span class="hint" id="probeState"></span>
+    </div>
+    <div class="log" id="probeLog" aria-live="polite"></div>
+  </div>
+
+  <!-- ИСТОЧНИКИ -->
+  <div class="panel">
+    <h2>Источники CRM и шлюза кабинета в сборе</h2>
+    <div id="sourceTable">Загрузка…</div>
+    <div class="row">
+      <button class="primary" id="btnCollect" type="button">📡 Собрать выбранное</button>
+      <button id="btnStopCollect" type="button">⏹ Остановить</button>
+      <span class="hint" id="collectState"></span>
+    </div>
+    <div class="log" id="collectLog" aria-live="polite"></div>
+    <div class="hint" style="margin-top:10px">
+      Сбор идёт тем же сборщиком, что и остальные источники: эти отличаются
+      заголовками. CRM — <code>X-Auth-Token</code> + <code>X-Tenant-Id</code>,
+      шлюз кабинета — <code>Authorization: Bearer</code> + тот же
+      <code>X-Tenant-Id</code>. Разбираются по той же схеме, данные ложатся в
+      <code>reports/redcat_data.db</code> и видны в разделе «Данные».
+    </div>
+  </div>
+
+  <!-- ЗАЩИТА -->
+  <div class="panel">
+    <h2>Чего здесь быть не может</h2>
+    <div class="grid" id="guardGrid"></div>
+    <div class="hint" style="margin-top:10px">
+      Приложение ходит в сторонние API только по GET. Единственное исключение —
+      один адрес входа CRM: логин — это не правка данных. Он разрешён ровно по
+      пары «хост + путь», остальные POST/PUT/PATCH/DELETE блокируются до
+      открытия сокета. Проверить: «Инструменты» → «Проверить режим только чтение».
+    </div>
+  </div>
+</div>
+
+<script src="/_nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function note(el, text, kind) {
+  el.hidden = !text;
+  el.textContent = text || "";
+  el.className = "note" + (kind ? " " + kind : "");
+}
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+async function postJSON(url, body) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+
+function left(sec) {
+  if (sec === null || sec === undefined) return "—";
+  if (sec <= 0) return "истёк";
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+  return (h ? h + " ч " : "") + m + " мин";
+}
+
+function cells(pairs) {
+  return pairs.filter(p => p[1] !== null && p[1] !== undefined && p[1] !== "")
+    .map(([k, v]) => '<div><span class="k">' + k + '</span>'
+      + '<span class="v">' + v + "</span></div>")
+    .join("");
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+// ────────────────────────────────────────────────────────────
+//  СОСТОЯНИЕ
+// ────────────────────────────────────────────────────────────
+let lastStatus = null;
+
+function paint(d) {
+  lastStatus = d;
+  const a = d.auth || {}, e = d.env || {}, g = d.guard || {}, cab = d.cabinet || {};
+  const banner = $("banner");
+  const crmNoLogin = !e.login || !e.hasPassword;
+  let cls = "ok", dot = "ok", sev = 0, text = "";
+  const parts = [];
+  if (cab.source === "cabinet") {
+    parts.push("Шлюз кабинета — по сеансовому токену: открыты и ЖК, и тарифные карты.");
+  } else {
+    parts.push("Шлюз кабинета — анонимно по X-Tenant-Id: каталог ЖК, корпуса и "
+               + "лента квартир собираются; тарифные карты и регламенты (401) "
+               + "требуют токен кабинета.");
+  }
+  if (crmNoLogin) {
+    sev = 1;
+    parts.push("Логина CRM нет — заполните блок «Учётные данные» ниже.");
+  } else if (a.usable) {
+    parts.push("Вход CRM выполнен: " + esc(a.fullName || a.login) +
+               " · тенант " + esc(a.tenantId || "—") + ".");
+  } else if (a.hasToken) {
+    sev = 1;
+    parts.push("CRM-токен на исходе (" + left(a.secondsLeft) +
+               ") — сборщик зайдёт заново сам.");
+  } else {
+    sev = 2;
+    parts.push("По CRM-данным годного токена нет — нажмите «Войти сейчас».");
+  }
+  if (sev === 1) { cls = "warn"; dot = "warn"; }
+  if (sev === 2) { cls = ""; dot = "err"; }
+  text = parts.join(" ");
+  banner.className = "banner" + (cls ? " " + cls : "");
+  banner.innerHTML = '<span class="dot ' + dot + '"></span><span>' + text + "</span>";
+
+  $("grid").innerHTML = cells([
+    ["Пользователь", esc(a.fullName || "—") + " (" + esc(a.login || "нет") + ")"],
+    ["Тенант", esc(a.tenantId || "—") + (a.tenantName ? " · " + esc(a.tenantName) : "")],
+    ["Роли", esc((a.roles || []).join(", ") || "—") + " · прав: " + (a.permissions || 0)],
+    ["Токен", "<code>" + esc(a.token) + "</code>"],
+    ["Годен до", esc(a.expiresAt || "—")],
+    ["Осталось", left(a.secondsLeft)],
+    ["Адрес входа", "<code>" + esc(d.loginUrl) + "</code>"],
+    ["Шлюз кабинета", "<code>" + esc(cab.base || "—") + "</code> · " +
+     esc(cab.source === "cabinet" ? "сеансовый токен (всё открыто)"
+         : "анонимно по X-Tenant-Id (ЖК открыты, тарифные карты — нет)")],
+    ["Токен кабинета", cab.hasToken
+      ? "<code>" + esc(cab.token) + "</code>" : "не задан"],
+    ["Кэш токена", "<code>" + esc(a.cacheFile || d.cacheFile) + "</code>"]
+  ]);
+
+  if ((cab.notes || []).length) {
+    $("cabNote").hidden = false;
+    $("cabNote").textContent = cab.notes.join(" ");
+  } else {
+    $("cabNote").hidden = true;
+  }
+
+  $("guardGrid").innerHTML = cells([
+    ["Разрешённые методы", "<code>" + esc((g.allowedMethods || []).join(", ")) + "</code>"],
+    ["POST разрешён только", "<code>" + esc((g.allowedPost || []).join(", ") || "—") + "</code>"],
+    ["Заблокировано попыток записи", esc(g.blocked)],
+    ["CRM-источников", esc((d.counts || {}).crm)],
+    ["Источников шлюза кабинета", esc((d.counts || {}).cabinet)],
+    ["Источников портала", esc((d.counts || {}).portal)]
+  ]);
+
+  // поля — только то, чего пользователь ещё не набрал в этой сессии
+  if (!$("fLogin").value) $("fLogin").value = e.login || "";
+  $("fPassword").placeholder = e.hasPassword
+    ? "уже сохранён — пусто значит «не менять»" : "введите пароль";
+  $("fCabinetToken").placeholder = cab.hasToken
+    ? cab.token + " — пусто значит «не менять»"
+    : "Bearer-токен из сессии кабинета";
+  if (!$("fBase").value) $("fBase").value = e.base || e.defaultBase || "";
+  if (!$("fTenant").value) $("fTenant").value = e.tenant || "";
+  if (!$("fCabinetTenant").value) $("fCabinetTenant").value = cab.tenant || "";
+  $("envName").textContent = e.envFile || ".env";
+  $("cacheName").textContent = d.cacheFile || ".crm_token.json";
+
+  renderSources(d.sources || []);
+}
+
+async function refresh() {
+  try {
+    paint(await getJSON("/api/crm_status"));
+  } catch (e) {
+    $("banner").className = "banner err";
+    $("banner").innerHTML = '<span class="dot err"></span><span>Не удалось прочесть состояние: '
+      + esc(e.message) + "</span>";
+  }
+}
+
+// ────────────────────────────────────────────────────────────
+//  ДЕЙСТВИЯ НАД СЕССИЕЙ
+// ────────────────────────────────────────────────────────────
+async function act(btn, fn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Выполняется…";
+  try { return await fn(); }
+  catch (e) { note(idleNote(btn), e.message, "err"); return null; }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+
+function idleNote(btn) {
+  if (btn === $("btnSave")) return $("saveNote");
+  return $("loginNote");
+}
+
+async function doLogin(force) {
+  const d = await act($("btnLogin"), () => postJSON("/api/crm_login", { force: !!force }));
+  if (!d) return;
+  if (d.ok) {
+    note($("loginNote"), d.note + " Значение токена на экран не выносится.", "ok");
+  } else {
+    note($("loginNote"), "Вход не состоялся: " + d.error, "err");
+  }
+  await refresh();
+}
+
+$("btnLogin").addEventListener("click", () => doLogin(false));
+$("btnRefresh").addEventListener("click", () => { act($("btnRefresh"), refresh); });
+$("btnClear").addEventListener("click", async () => {
+  const d = await act($("btnClear"), () => postJSON("/api/crm_clear", {}));
+  if (d) note($("loginNote"), d.note + " В следующий раз сборщик зайдёт по логину и паролю.");
+  refresh();
+});
+
+$("btnSave").addEventListener("click", async () => {
+  const d = await act($("btnSave"), () => postJSON("/api/crm_save", {
+    login: $("fLogin").value,
+    password: $("fPassword").value,
+    base: $("fBase").value,
+    tenant: $("fTenant").value,
+    cabinetToken: $("fCabinetToken").value,
+    cabinetTenant: $("fCabinetTenant").value
+  }));
+  if (!d) return;
+  if (d.ok) {
+    $("fPassword").value = "";
+    $("fCabinetToken").value = "";
+    note($("saveNote"), "Записано в " + (d.saved || []).join(", ") + ". " + d.note, "ok");
+  } else {
+    note($("saveNote"), "Не записано: " + d.error, "err");
+  }
+  refresh();
+});
+
+// ────────────────────────────────────────────────────────────
+//  ЖУРНАЛЫ ФОНОВЫХ ЗАПУСКОВ
+// ────────────────────────────────────────────────────────────
+function makeLog(url, boxId, stateId, onDone) {
+  const box = $(boxId), line = $(stateId);
+  let since = 0, timer = null;
+
+  function tick() {
+    getJSON(url + "?since=" + since).then((st) => {
+      const items = st.lines || [];
+      for (const l of items) {
+        const div = document.createElement("div");
+        div.textContent = l.text;
+        box.appendChild(div);
+      }
+      while (box.childNodes.length > 2500) box.removeChild(box.firstChild);
+      if (items.length) box.scrollTop = box.scrollHeight;
+      since = st.next || since;
+      const started = st.started_at ? " с " + String(st.started_at).replace("T", " ") : "";
+      const cmd = Array.isArray(st.command) ? " · " + st.command.join(" ") : "";
+      if (st.running) {
+        line.innerHTML = '<span class="dot busy"></span>идёт…' + esc(started + cmd);
+      } else if (timer) {
+        stop();
+        const code = st.exit_code;
+        line.innerHTML = '<span class="dot ' + (code === 0 ? "ok" : "err")
+          + '"></span>завершено' + (code === 0 ? "" : (", код " + code))
+          + esc(started + cmd);
+        if (onDone) onDone(st);
+      }
+    }).catch((e) => { stop(); line.textContent = "Журнал недоступен: " + e.message; });
+  }
+
+  function start() {
+    since = 0;
+    box.textContent = "";
+    line.innerHTML = '<span class="dot busy"></span>запуск…';
+    if (timer) clearInterval(timer);
+    timer = setInterval(tick, 1200);
+    tick();
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  return { start, stop, box, line };
+}
+
+const probeLog = makeLog("/api/tool_state", "probeLog", "probeState");
+const collectLog = makeLog("/api/run", "collectLog", "collectState", refresh);
+
+// ────────────────────────────────────────────────────────────
+//  РУЧКИ
+// ────────────────────────────────────────────────────────────
+let probeItems = [];
+
+function renderProbes(items) {
+  probeItems = items || [];
+  const box = $("probeList");
+  box.textContent = "";
+  if (!probeItems.length) {
+    box.innerHTML = '<div class="hint">Список ручек пуст — проверьте, что '
+      + '<code>redcat/tools/crm_login.py</code> на месте.</div>';
+    $("btnProbe").disabled = true;
+    return;
+  }
+  probeItems.forEach((p) => {
+    const row = document.createElement("label");
+    row.className = "item";
+    row.innerHTML = '<input type="checkbox" data-key="' + esc(p.key) + '">'
+      + '<span class="u">' + esc(p.url) + '</span>'
+      + '<span class="n">' + esc(p.note) + '</span>';
+    box.appendChild(row);
+  });
+  $("btnProbe").disabled = false;
+}
+
+$("btnProbeAll").addEventListener("click", () => {
+  $("probeList").querySelectorAll("input[type=checkbox]")
+    .forEach((c) => { c.checked = true; });
+});
+
+$("btnProbe").addEventListener("click", async () => {
+  const keys = [...$("probeList").querySelectorAll("input:checked")]
+    .map((c) => c.dataset.key);
+  const d = await act($("btnProbe"), () => postJSON("/api/crm_probe", { only: keys }));
+  if (!d) return;
+  if (d.ok) probeLog.start();
+  else $("probeState").textContent = d.error;
+});
+
+// ────────────────────────────────────────────────────────────
+//  ИСТОЧНИКИ И СБОР
+// ────────────────────────────────────────────────────────────
+function renderSources(items) {
+  const box = $("sourceTable");
+  // экран обновляется раз в минуту — отмеченное сбрасывать нельзя
+  const checked = new Set([...box.querySelectorAll("input:checked")]
+    .map((c) => c.dataset.key));
+  const firstPaint = !box.dataset.painted;
+  box.dataset.painted = "1";
+  box.textContent = "";
+  if (!items.length) {
+    box.innerHTML = '<div class="hint">Пока ни один источник не помечен как CRM или шлюзовой: '
+      + 'в <code>config/sources/*.json</code> нет строк с '
+      + '<code>"auth_realm": "crm"</code> / <code>"cabinet"</code>. Сначала пройдите «Ручки CRM» выше — '
+      + 'по структуре ответов описываются источники каталога ЖК и задач, '
+      + 'после чего они появятся в этой таблице и в разделе «Данные».</div>';
+    $("btnCollect").disabled = true;
+    return;
+  }
+  $("btnCollect").disabled = false;
+  const table = document.createElement("table");
+  table.innerHTML = '<thead><tr><th></th><th>Источник</th><th>Контур</th><th>Адрес</th>'
+    + '<th class="num">Строк в базе</th></tr></thead>';
+  const tbody = document.createElement("tbody");
+  items.forEach((s) => {
+    const tr = document.createElement("tr");
+    const on = firstPaint ? true : checked.has(s.key);
+    tr.innerHTML = '<td><input type="checkbox" data-key="' + esc(s.key) + '"'
+      + (on ? " checked" : "")
+      + (s.enabled ? "" : " title='источник выключен'") + "></td>"
+      + '<td>' + esc(s.title) + (s.dependsOn.length
+          ? '<div class="hint">зависит от ' + esc(s.dependsOn.join(", ")) + '</div>' : '')
+      + '</td><td><code>' + esc(s.realm || "—") + '</code></td>'
+      + '<td><code>' + esc(s.url) + '</code></td>'
+      + '<td class="num">' + (s.rows === null ? "нет таблицы" : esc(s.rows)) + '</td>';
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  box.appendChild(table);
+}
+
+$("btnCollect").addEventListener("click", async () => {
+  const keys = [...$("sourceTable").querySelectorAll("input:checked")]
+    .map((c) => c.dataset.key);
+  if (!keys.length) {
+    $("collectState").textContent = "Отметьте хотя бы один источник.";
+    return;
+  }
+  const d = await act($("btnCollect"), () => postJSON("/api/run_start", { only: keys }));
+  if (d && d.ok) collectLog.start();
+  else if (d) $("collectState").textContent = d.error || "Не запустилось";
+});
+
+$("btnStopCollect").addEventListener("click", async () => {
+  const d = await act($("btnStopCollect"), () => postJSON("/api/run_stop", {}));
+  if (d && !d.ok) $("collectState").textContent = d.error || "";
+});
+
+// ────────────────────────────────────────────────────────────
+renderProbes([]);
+refresh();
+getJSON("/api/crm_probes").then((d) => renderProbes(d.items)).catch(() => renderProbes([]));
+setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+
+// Страницу могли открыть посреди уже идущего запуска — подхватываем журнал,
+// а не ждём, пока человек нажмёт кнопку второй раз.
+[["/api/run", collectLog], ["/api/tool_state", probeLog]].forEach(([url, lg]) => {
+  getJSON(url + "?since=999999999")
+    .then((st) => { if (st.running) lg.start(); })
+    .catch(() => {});
+});
+</script>
+</body>
+</html>

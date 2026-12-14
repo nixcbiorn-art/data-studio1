@@ -50,10 +50,12 @@ def probe_total(url, session, spec):
     probe_url = f"{url}{sep}{spec.page_size_param}=1&{spec.page_number_param}=1"
     raw = src.fetch_raw(probe_url, spec, session=session)
     if raw.get("error"):
-        logging.warning("[%s] не удалось получить total: %s",
-                        spec.key, raw["error"])
+        # В строках сетевых ошибок requests URL источника печатается целиком —
+        # в лог/консоль он должен попадать с замаскированными секрет-сегментами.
+        err = src.mask_url_secrets(str(raw["error"]))
+        logging.warning("[%s] не удалось получить total: %s", spec.key, err)
         print(f"  ⚠️ [{spec.key}] не удалось получить общий total "
-              f"({raw['error']}) — сверка полноты сбора будет недоступна.")
+              f"({err}) — сверка полноты сбора будет недоступна.")
         return None
 
     status = raw.get("status")

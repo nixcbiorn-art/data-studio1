@@ -33,11 +33,11 @@ import urllib.parse
 from pathlib import Path
 
 from redcat.sources import registry as src
+from redcat.collection.scrape_config import ES_WINDOW
 
 OK, WARN, BAD, INFO = "✅", "⚠️", "❌", "ℹ️"
-
-# Типичный потолок окна пагинации у Elasticsearch-бэкендов
-ES_WINDOW = 10000
+# ES_WINDOW (потолок окна пагинации ES-бэкендов) — единое определение
+# в scrape_config.py, раньше дублировался здесь локально.
 
 
 class Report:
@@ -94,7 +94,9 @@ def _get_raw(session, url, timeout=25, headers=None):
     try:
         resp = session.get(url, headers=request_headers, timeout=timeout)
     except Exception as e:
-        return None, None, 0, f"{type(e).__name__}: {e}"
+        # В тексте исключения URL целиком — маскируем секрет-сегменты пути.
+        return (None, None, 0,
+                src.mask_url_secrets(f"{type(e).__name__}: {e}"))
     ms = round((time.perf_counter() - started) * 1000)
     if resp.status_code >= 400:
         return None, resp.status_code, ms, resp.text[:400]
@@ -112,7 +114,9 @@ def _get(session, url, timeout=25, headers=None):
     try:
         resp = session.get(url, headers=request_headers, timeout=timeout)
     except Exception as e:  # noqa: BLE001 — показываем пользователю как есть
-        return None, None, 0, f"{type(e).__name__}: {e}"
+        # Исключения requests содержат полный URL — маскируем токены пути.
+        return (None, None, 0,
+                src.mask_url_secrets(f"{type(e).__name__}: {e}"))
     ms = round((time.perf_counter() - started) * 1000)
     if resp.status_code >= 400:
         return None, resp.status_code, ms, resp.text[:400]
@@ -120,6 +124,28 @@ def _get(session, url, timeout=25, headers=None):
         return resp.json(), resp.status_code, ms, None
     except ValueError:
         return None, resp.status_code, ms, f"ответ не JSON: {resp.text[:200]}"
+
+
+def missing_tracked_fields(rows, spec) -> list:
+    """Поля track_fields/numeric_fields, которых нет в замапленных строках.
+
+    Опечатка в имени отслеживаемого поля раньше молча убивала отслеживание
+    изменений навсегда — сигнала не было вообще. Дешёвая офлайн-проверка по
+    уже нормализованным строкам: возвращает отсортированный список неизвестных
+    имён; пустой specs-список полей даёт [] (нечего проверять).
+    """
+    need = set()
+    for fld in (getattr(spec, "track_fields", []) or []):
+        need.add(fld)
+    for fld in (getattr(spec, "numeric_fields", []) or []):
+        need.add(fld)
+    if not need:
+        return []
+    present: set = set()
+    for row in rows:
+        if isinstance(row, dict):
+            present.update(row.keys())
+    return sorted(need - present)
 
 
 def _local_count(data_db, key):
@@ -150,7 +176,9 @@ def diagnose_source(spec, session, params, data_db=None, find_total=None,
     # ── 1. URL ──
     try:
         base_url = spec.resolved_url(params)
-        rep.add(OK, "URL собран", base_url[:150])
+        # В отчёт/консоль URL попадает с замаскированными секрет-сегментами
+        # пути (токены в path у LSR/Profitbase); запрос идёт по оригиналу.
+        rep.add(OK, "URL собран", src.mask_url_secrets(base_url)[:150])
     except ValueError as e:
         rep.add(BAD, "URL не собран", str(e))
         rep.tip("Добавьте недостающие значения в .env (REDCAT_REGION_ID и т.п.).")
@@ -194,6 +222,7 @@ def diagnose_source(spec, session, params, data_db=None, find_total=None,
 
     # ── 2. Запрос ──
     # Для XML-источников _get вернёт None (не JSON) — парсим сами.
+    error = None  # на JSON-ветке присваивается из _get; на XML — остаётся None
     _is_xml = getattr(spec, "format", "json") == "xml"
     if _is_xml:
         _xml_data, _xml_status, _xml_ms, _xml_err = _get_raw(
@@ -245,6 +274,24 @@ def diagnose_source(spec, session, params, data_db=None, find_total=None,
         rep.add(WARN, "Первая страница пустая",
                 "Фильтры в URL могли отсечь всё. Проверьте region_id/country_id.")
 
+    # ── 3b. Отслеживаемые поля реально присутствуют в маппинге ──
+    # Дешёвая офлайн-проверка: после маппинга первой страницы сверяем
+    # track_fields/numeric_fields с ключами строк. Опечатка в имени поля
+    # иначе молча ломает отслеживание изменений навсегда.
+    if items:
+        try:
+            _mapped = src.normalize(items, spec)
+        except Exception:  # noqa: BLE001 — диагностика не должна падать на маппинге
+            _mapped = items if isinstance(items[0], dict) else []
+        _unknown = missing_tracked_fields(_mapped, spec)
+        if _unknown:
+            rep.add(WARN,
+                    "track_fields/numeric_fields указывают на несуществующие поля",
+                    "нет в маппинге: " + ", ".join(_unknown))
+            rep.tip("Исправьте названия полей в конфиге источника: без этого\n"
+                    "изменения по этим полям не отслеживаются и проверка\n"
+                    "полноты их не увидит.")
+
     # ── 4. Общее число ──
     total = find_total(data, spec) if find_total else src.dig(data, spec.total_path)
     _strategy = getattr(spec, "pagination_strategy", "") or ""
@@ -278,7 +325,7 @@ def diagnose_source(spec, session, params, data_db=None, find_total=None,
             rep.add(OK, "Ссылки на следующую страницу нет — данные помещаются на одну")
     elif not str(next_link).lower().startswith(("http://", "https://")):
         rep.add(WARN, "Ссылка на следующую страницу относительная",
-                f"{next_link}")
+                src.mask_url_secrets(str(next_link)))
         rep.add(INFO, "Она достраивается до абсолютной автоматически",
                 "Раньше на этом месте обход обрывался после первой страницы.")
     else:

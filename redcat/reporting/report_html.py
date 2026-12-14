@@ -131,13 +131,15 @@ def _line_chart(title, labels, series, unit=""):
 
 
 def _bar_chart(title, labels, values, color="#4f7cff", unit=""):
-    vals = [v or 0 for v in values]
-    if not vals:
+    # None — это «данных нет», а не ноль: нулевой столбец врал бы о
+    # падении (тот же договор, что задокументирован для _line_chart).
+    pairs = [(lab, v) for lab, v in zip(labels, values) if v is not None]
+    if not pairs:
         return f'<div class="card"><h3>{html.escape(title)}</h3>' \
                f'<p class="empty">Недостаточно данных.</p></div>'
 
-    hi = max(vals + [1])
-    n = len(vals)
+    hi = max([v for _, v in pairs] + [1])
+    n = len(pairs)
     slot = (W - PAD_L - PAD_R) / max(n, 1)
     bw = min(slot * 0.6, 44)
 
@@ -149,7 +151,7 @@ def _bar_chart(title, labels, values, color="#4f7cff", unit=""):
         parts.append(f'<text x="{PAD_L - 8}" y="{y + 4:.1f}" class="tick ty">{_nice_num(t)}</text>')
 
     step = max(1, n // 8)
-    for i, (lab, v) in enumerate(zip(labels, vals)):
+    for i, (lab, v) in enumerate(pairs):
         cx = PAD_L + slot * i + slot / 2
         h = (v / hi) * (H - PAD_T - PAD_B)
         parts.append(
@@ -217,8 +219,17 @@ code{background:#22262f;padding:1px 5px;border-radius:4px;font-size:12px}
 
 
 def _anomaly_section(anomaly_summary):
-    """Блок с найденными аномалиями, отсортированными по критичности."""
-    if not anomaly_summary or not anomaly_summary.get("total"):
+    """Блок с найденными аномалиями, отсортированными по критичности.
+
+    anomaly_summary None/пустой — результат проверки не передан вовсе.
+    Врать «данные выглядят согласованно» в этом случае нельзя: пустой
+    результат обязан называть причину.
+    """
+    if not anomaly_summary:
+        return ('<div class="card"><h3>Аномалии</h3>'
+                '<p class="empty">нет данных: проверка аномалий не выполнена '
+                '(результат проверки не передан в отчёт).</p></div>')
+    if not anomaly_summary.get("total"):
         return ('<div class="card"><h3>Аномалии</h3>'
                 '<p class="empty">Аномалий не обнаружено — данные выглядят '
                 'согласованно с историей.</p></div>')
@@ -284,8 +295,10 @@ def build_dashboard(history, out_path, files_written=None, anomaly_summary=None,
              format_delta(history, "price_per_sqm_median")),
         _kpi("Изменений с прошлого раза", _nice_num(last.get("changes_total")), ""),
         _kpi("Аномалий найдено",
-             str((anomaly_summary or {}).get("total", 0)),
-             f'критичных: {(anomaly_summary or {}).get("counts", {}).get("critical", 0)}',
+             "—" if not anomaly_summary
+             else str(anomaly_summary.get("total", 0)),
+             "проверка не выполнена" if not anomaly_summary
+             else f'критичных: {(anomaly_summary or {}).get("counts", {}).get("critical", 0)}',
              warn=bool((anomaly_summary or {}).get("counts", {}).get("critical"))),
         _kpi("Полнота сбора",
              f'{last.get("coverage_pct")}%' if last.get("coverage_pct") is not None else "—",

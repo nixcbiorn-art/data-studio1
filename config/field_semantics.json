@@ -80,7 +80,23 @@
         "pricevalue",
         "saleprice",
         "saleprice_rub",
-        "rub"
+        "rub",
+        "min_price_apartments",
+        "min_price",
+        "price_min",
+        "price_rur_value",
+        "price_rub_value",
+        "cost_total",
+        "total_price_rub",
+        "цена_от",
+        "прайс_от",
+        "haggle",
+        "indicative_fee",
+        "fee",
+        "комиссия",
+        "торг",
+        "bargain_terms_fee",
+        "agent_fee"
       ],
       "value_hint": null,
       "value_range": [
@@ -105,7 +121,10 @@
         "price_per_unit",
         "цена_за_м2",
         "цена_кв_м",
-        "цена_за_метр"
+        "цена_за_метр",
+        "ppm",
+        "price_ppm",
+        "rub_m"
       ],
       "value_hint": null,
       "value_range": [
@@ -138,7 +157,16 @@
         "area.total",
         "totalarea",
         "living_area_value",
-        "kitchen_area_value"
+        "kitchen_area_value",
+        "total_area_value",
+        "area_value",
+        "общая_площадь",
+        "площадь_лота",
+        "size",
+        "lot_area",
+        "land_area",
+        "room_area",
+        "quarter_area"
       ],
       "value_hint": null,
       "value_range": [
@@ -213,7 +241,10 @@
         "flatroomscount",
         "flat_rooms_count",
         "roomscount",
-        "roomcount"
+        "roomcount",
+        "rooms_type",
+        "число_комнат",
+        "кол_во_комнат"
       ],
       "value_hint": null,
       "value_range": [
@@ -237,7 +268,11 @@
         "apartments_count",
         "total_count",
         "количество",
-        "штук"
+        "штук",
+        "counters",
+        "count_value",
+        "счётчик",
+        "число"
       ],
       "value_hint": null,
       "value_range": [
@@ -262,7 +297,9 @@
         "max_percent",
         "процент",
         "ставка",
-        "комиссия"
+        "комиссия",
+        "percent_change",
+        "доля_процентов"
       ],
       "value_hint": null,
       "value_range": [
@@ -285,7 +322,11 @@
         "period",
         "срок",
         "период",
-        "длительность"
+        "длительность",
+        "term_months",
+        "срок_месяцев",
+        "иждение",
+        "duration_sec"
       ],
       "value_hint": null,
       "value_range": [
@@ -316,7 +357,30 @@
         "срок_сдачи",
         "начало",
         "конец",
-        "дата_обновления"
+        "дата_обновления",
+        "creation_date",
+        "last_update_date",
+        "statusat",
+        "status_at",
+        "lastrunat",
+        "lastsuccessat",
+        "failing_since",
+        "sales_start_date",
+        "дата_создания",
+        "start",
+        "doneat",
+        "done_at",
+        "dueat",
+        "due_at",
+        "closedat",
+        "closed_at",
+        "planned_at",
+        "created",
+        "modified",
+        "изменено",
+        "обновлено",
+        "завершено",
+        "срок_задачи"
       ],
       "value_hint": "^\\d{4}-\\d{2}-\\d{2}|^\\d{2}\\.\\d{2}\\.\\d{4}|^\\d{2}/\\d{2}/\\d{4}"
     },
@@ -340,7 +404,35 @@
         "dealstatus",
         "deal_status",
         "salestatus",
-        "sale_status"
+        "sale_status",
+        "site_state",
+        "parsing_status",
+        "can_work",
+        "pre_sale",
+        "deal-status",
+        "building_state",
+        "building_realized",
+        "active",
+        "stale",
+        "attention",
+        "unassigned",
+        "visibleopen",
+        "mineopen",
+        "статус_объекта",
+        "closedbysystem",
+        "closed_by_system",
+        "hidden",
+        "cardhidden",
+        "card_hidden",
+        "is_active",
+        "enabled",
+        "overdue",
+        "outcome",
+        "priority",
+        "kindretired",
+        "kind_retired",
+        "manually_added",
+        "state_title"
       ],
       "value_hint": null
     },
@@ -361,7 +453,15 @@
         "type.id",
         "apartment_type.name",
         "тип",
-        "категория"
+        "категория",
+        "property_type",
+        "property-type",
+        "realty_class",
+        "estate_type",
+        "category_type",
+        "тип_объекта",
+        "тип_недвижимости",
+        "вид_жилья"
       ],
       "value_hint": null
     },
@@ -382,7 +482,21 @@
         "тип_отделки",
         "decorationtype",
         "renovationtype",
-        "renovation_type"
+        "renovation_type",
+        "renovation",
+        "комплектация",
+        "completeness",
+        "decor",
+        "decorations",
+        "completion",
+        "completation",
+        "facing",
+        "facade",
+        "furniture",
+        "облицовка",
+        "фасад",
+        "мебель",
+        "меблировка"
       ],
       "value_hint": null
     },
@@ -402,7 +516,13 @@
         "застройщик",
         "jkschemadeveloper",
         "jkschema_developer",
-        "developername"
+        "developername",
+        "developerbrand",
+        "developer_brand",
+        "developer_id",
+        "developerbrand",
+        "застройщик_бренд",
+        "dev"
       ],
       "value_hint": null
     },
@@ -429,7 +549,10 @@
         "buildingname",
         "building_name",
         "projectname",
-        "housingcomplexname"
+        "housingcomplexname",
+        "complexid",
+        "complex_id",
+        "комплекс"
       ],
       "value_hint": null
     },
@@ -447,7 +570,10 @@
         "municipality",
         "район",
         "округ",
-        "регион"
+        "регион",
+        "area_name",
+        "rayon",
+        "район_города"
       ],
       "value_hint": null
     },
@@ -468,7 +594,11 @@
         "locationaddress",
         "location_address",
         "postaddress",
-        "post_address"
+        "post_address",
+        "address_value",
+        "geo_address",
+        "адрес_полный",
+        "address_line"
       ],
       "value_hint": null
     },
@@ -483,7 +613,12 @@
         "uri",
         "permalink",
         "ссылка",
-        "url_slug"
+        "url_slug",
+        "site_url",
+        "run_url",
+        "runurl",
+        "website",
+        "url_site"
       ],
       "value_hint": "^https?://"
     },
@@ -503,7 +638,10 @@
         "phones",
         "phoneschemas",
         "phone_schemas",
-        "phonenumber"
+        "phonenumber",
+        "manageruserid",
+        "user_id",
+        "контакт"
       ],
       "value_hint": "^\\+?[\\d\\s\\-()]{7,}$"
     },
@@ -558,7 +696,23 @@
         "is_new",
         "флаг",
         "активен",
-        "опубликован"
+        "опубликован",
+        "new_flat",
+        "new",
+        "is_building_ready",
+        "studio",
+        "euro",
+        "is_euro",
+        "auto",
+        "has_parking",
+        "guarded_building",
+        "open_plan",
+        "mortgage_possible",
+        "fix",
+        "признак",
+        "manually_added",
+        "is_default",
+        "default"
       ],
       "value_hint": null
     },
@@ -579,7 +733,12 @@
         "owner_id",
         "category_id",
         "type_id",
-        "status_id"
+        "status_id",
+        "developerid",
+        "supplierid",
+        "tenantid",
+        "curator_user_id",
+        "id_региона"
       ],
       "value_hint": null
     },
@@ -611,7 +770,24 @@
         "total_pages",
         "total_pages_count",
         "current_page",
-        "per_page"
+        "per_page",
+        "mime_type",
+        "collection_name",
+        "conversions",
+        "preview_home",
+        "is_virtual",
+        "size_bytes",
+        "texhnichesky",
+        "json",
+        "checklist",
+        "meta",
+        "raw",
+        "lookup",
+        "options",
+        "operators",
+        "line_color",
+        "value_type",
+        "field_type"
       ],
       "value_hint": null
     },
@@ -622,7 +798,15 @@
         "external-id",
         "internal_id",
         "internalid",
-        "object_id"
+        "object_id",
+        "internal-id",
+        "estate_id",
+        "estate-id",
+        "record_id",
+        "task_id",
+        "внутренний_ид",
+        "yandex_building_id",
+        "yandex_house_id"
       ],
       "roles": [
         "id_field"
@@ -633,7 +817,15 @@
       "canonical": [
         "title",
         "externalid_title",
-        "offername"
+        "offername",
+        "name",
+        "fio",
+        "complexname",
+        "suppliername",
+        "tenantname",
+        "assigneename",
+        "название",
+        "имя"
       ],
       "roles": [
         "name_field"
@@ -649,7 +841,11 @@
         "corpusnumber",
         "corpus_number",
         "sectionnumber",
-        "section_number"
+        "section_number",
+        "korpus",
+        "kor",
+        "литер",
+        "liter"
       ],
       "roles": [
         "group"
@@ -665,7 +861,22 @@
         "propertytype",
         "property_type",
         "dealtype",
-        "deal_type"
+        "deal_type",
+        "category",
+        "realty_class",
+        "class_name",
+        "class_id",
+        "segment",
+        "сегмент",
+        "категория_объекта",
+        "categories",
+        "commercial",
+        "realty",
+        "estate_class",
+        "class",
+        "grade",
+        "класс",
+        "группировка"
       ],
       "roles": [
         "group"
@@ -683,7 +894,14 @@
         "completiondate",
         "completion_date",
         "readyquarter",
-        "ready_quarter"
+        "ready_quarter",
+        "deadline_min",
+        "building_ready_year",
+        "building_ready_quarter",
+        "quarter",
+        "срок_ввода",
+        "ввод_в_эксплуатацию",
+        "ready_date"
       ],
       "roles": [
         "track",
@@ -701,7 +919,20 @@
         "photofullurl",
         "photo_full_url",
         "imageurl",
-        "image_url"
+        "image_url",
+        "image",
+        "photo",
+        "photo_url",
+        "picture",
+        "images",
+        "image_links_original",
+        "фото",
+        "картинка",
+        "img",
+        "imgs",
+        "thumbnail",
+        "thumb",
+        "превью"
       ],
       "roles": [
         "ignore"
@@ -711,7 +942,11 @@
     "latitude": {
       "canonical": [
         "locationlatitude",
-        "location_latitude"
+        "location_latitude",
+        "lat",
+        "geo_lat",
+        "latitude_value",
+        "широта"
       ],
       "roles": [
         "numeric"
@@ -725,7 +960,12 @@
     "longitude": {
       "canonical": [
         "locationlongitude",
-        "location_longitude"
+        "location_longitude",
+        "lon",
+        "lng",
+        "geo_lon",
+        "longitude_value",
+        "долгота"
       ],
       "roles": [
         "numeric"
@@ -734,6 +974,605 @@
       "value_range": [
         -180,
         180
+      ]
+    },
+    "lot_number": {
+      "note": "Номер лота, квартиры, корпуса, артикул",
+      "priority": 72,
+      "roles": [
+        "track"
+      ],
+      "canonical": [
+        "number",
+        "lot_number",
+        "flat_number",
+        "apartment_number",
+        "unit_number",
+        "house_number",
+        "building_number",
+        "article",
+        "code",
+        "external_code",
+        "layout_code",
+        "position",
+        "номер",
+        "номер_лота",
+        "номер_квартиры",
+        "номер_дома",
+        "артикул",
+        "apartment",
+        "flat",
+        "kvartira",
+        "квартира",
+        "номер_комнаты"
+      ]
+    },
+    "currency": {
+      "note": "Валюта цены",
+      "priority": 55,
+      "roles": [
+        "group"
+      ],
+      "canonical": [
+        "currency",
+        "currency_code",
+        "curr",
+        "валюта"
+      ]
+    },
+    "unit": {
+      "note": "Единица измерения величины",
+      "priority": 50,
+      "roles": [
+        "group"
+      ],
+      "canonical": [
+        "unit",
+        "area_unit",
+        "bathroom_unit",
+        "business_unit",
+        "ед",
+        "единица",
+        "ед_изм"
+      ]
+    },
+    "ceiling_height": {
+      "note": "Высота потолков",
+      "priority": 62,
+      "roles": [
+        "numeric",
+        "positive"
+      ],
+      "value_range": [
+        1.5,
+        12
+      ],
+      "canonical": [
+        "ceiling_height",
+        "ceiling",
+        "high_ceiling",
+        "высота_потолков",
+        "потолки"
+      ]
+    },
+    "section": {
+      "note": "Секция, подъезд, часть корпуса",
+      "priority": 68,
+      "roles": [
+        "track"
+      ],
+      "canonical": [
+        "section",
+        "section_number",
+        "section_name",
+        "building_section",
+        "building_number_section",
+        "entrance",
+        "entrance_number",
+        "секция",
+        "подъезд",
+        "строение"
+      ]
+    },
+    "kitchen_area": {
+      "note": "Площадь кухни",
+      "priority": 74,
+      "roles": [
+        "numeric",
+        "positive"
+      ],
+      "value_range": [
+        0,
+        200
+      ],
+      "canonical": [
+        "kitchen_area",
+        "kitchen_space",
+        "area_kitchen",
+        "кухня",
+        "площадь_кухни"
+      ]
+    },
+    "living_area": {
+      "note": "Жилая площадь",
+      "priority": 74,
+      "roles": [
+        "numeric",
+        "positive"
+      ],
+      "value_range": [
+        0,
+        400
+      ],
+      "canonical": [
+        "living_area",
+        "living_space",
+        "area_living",
+        "жилая_площадь"
+      ]
+    },
+    "room_count": {
+      "note": "Число комнат (в том числе студия)",
+      "priority": 76,
+      "roles": [
+        "numeric",
+        "positive"
+      ],
+      "value_range": [
+        0,
+        20
+      ],
+      "canonical": [
+        "studio",
+        "bedrooms",
+        "rooms_count",
+        "number_of_rooms",
+        "rooms_total",
+        "room_count",
+        "комнат",
+        "спален"
+      ]
+    },
+    "bathroom": {
+      "note": "Число санузлов",
+      "priority": 58,
+      "roles": [
+        "numeric",
+        "positive",
+        "track"
+      ],
+      "value_range": [
+        0,
+        10
+      ],
+      "canonical": [
+        "bathrooms",
+        "bathroom_count",
+        "sanunits",
+        "санузел",
+        "санузлы"
+      ]
+    },
+    "outdoor": {
+      "note": "Балкон, лоджия, терраса, двор",
+      "priority": 56,
+      "roles": [
+        "flag",
+        "track"
+      ],
+      "canonical": [
+        "terrace",
+        "has_terrace",
+        "balcony",
+        "loggia",
+        "balcony_area",
+        "терраса",
+        "балкон",
+        "лоджия"
+      ]
+    },
+    "build_year": {
+      "note": "Год постройки / ввода корпуса",
+      "priority": 66,
+      "roles": [
+        "numeric",
+        "track"
+      ],
+      "value_range": [
+        1900,
+        2100
+      ],
+      "canonical": [
+        "built_year",
+        "build_year",
+        "year_built",
+        "year_of_construction",
+        "construction_year",
+        "год_постройки",
+        "год_строительства"
+      ]
+    },
+    "deal": {
+      "note": "Тип и статус сделки",
+      "priority": 70,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "deal_types",
+        "deal_status",
+        "тип_сделки",
+        "сделка",
+        "бargain_terms",
+        "bargain_terms_type"
+      ]
+    },
+    "mortgage": {
+      "note": "Ипотека: программа, платёж, ставка",
+      "priority": 66,
+      "roles": [
+        "numeric",
+        "positive",
+        "track"
+      ],
+      "canonical": [
+        "mortgage",
+        "mortgage_payment",
+        "mortgage_price",
+        "mortgage_rate",
+        "ипотека",
+        "ипотечный_платёж"
+      ]
+    },
+    "discount": {
+      "note": "Скидка: процент или сумма",
+      "priority": 72,
+      "roles": [
+        "numeric",
+        "track"
+      ],
+      "value_range": [
+        0,
+        100
+      ],
+      "canonical": [
+        "discount",
+        "discount_percent",
+        "discount_cost",
+        "discounted_price",
+        "max_discount",
+        "скидка",
+        "дисконт"
+      ]
+    },
+    "locality": {
+      "note": "Населённый пункт, район города",
+      "priority": 70,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "city",
+        "town",
+        "locality",
+        "locality_name",
+        "sub_locality",
+        "sub_locality_name",
+        "город",
+        "населённый_пункт",
+        "посёлок",
+        "деревня",
+        "округ",
+        "locality-type"
+      ]
+    },
+    "country": {
+      "note": "Страна",
+      "priority": 52,
+      "roles": [
+        "group"
+      ],
+      "canonical": [
+        "country",
+        "страна"
+      ]
+    },
+    "metro": {
+      "note": "Метро и транспорт: станции, время пешком",
+      "priority": 68,
+      "roles": [
+        "track"
+      ],
+      "value_range": [
+        0,
+        240
+      ],
+      "canonical": [
+        "metro",
+        "metro_time",
+        "metro_distance",
+        "time_on_foot",
+        "railways",
+        "stations",
+        "минут_пешком",
+        "время_до_метро",
+        "метро",
+        "hc_metros",
+        "metros",
+        "metro_station",
+        "метро_станции"
+      ]
+    },
+    "agent": {
+      "note": "Продавец лота: агентство, менеджер, организация",
+      "priority": 64,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "sales_agent",
+        "agent",
+        "broker",
+        "seller",
+        "organization",
+        "sales_agent_organization",
+        "менеджер",
+        "агентство",
+        "брокер",
+        "продавец",
+        "curator",
+        "куратор",
+        "sales",
+        "vendor",
+        "sales_manager"
+      ]
+    },
+    "assignee": {
+      "note": "Исполнитель/заказчик в CRM-задаче",
+      "priority": 60,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "assignee",
+        "assignee_name",
+        "assigneeuserid",
+        "assignee_user_id",
+        "acceptor",
+        "acceptor_name",
+        "executor",
+        "customer",
+        "author",
+        "managername",
+        "manager_name",
+        "исполнитель",
+        "заказчик",
+        "куратор"
+      ]
+    },
+    "attachment": {
+      "note": "Вложения, файлы, документы",
+      "priority": 54,
+      "roles": [
+        "track"
+      ],
+      "canonical": [
+        "attachments",
+        "files",
+        "documents",
+        "doc",
+        "файлы",
+        "вложения",
+        "документы"
+      ]
+    },
+    "plan": {
+      "note": "План этажа и планировка",
+      "priority": 58,
+      "roles": [
+        "url",
+        "track"
+      ],
+      "canonical": [
+        "floor_plan",
+        "floor_plan_image",
+        "flat_plan_image",
+        "layout",
+        "plan",
+        "чертёж",
+        "план",
+        "планировка",
+        "plan_3d",
+        "3d_plan",
+        "тур_3d",
+        "3д_тур"
+      ]
+    },
+    "slug": {
+      "note": "Короткое имя для ссылки",
+      "priority": 48,
+      "roles": [
+        "track"
+      ],
+      "canonical": [
+        "slug",
+        "url_key",
+        "alias",
+        "ЧПУ"
+      ]
+    },
+    "quantity": {
+      "note": "Счётчик: сколько объектов/лотов/проблем",
+      "priority": 62,
+      "roles": [
+        "numeric",
+        "track"
+      ],
+      "value_range": [
+        0,
+        5000000
+      ],
+      "canonical": [
+        "total_apartments",
+        "total_count",
+        "total",
+        "objects",
+        "prevobjects",
+        "prev_objects",
+        "complexes",
+        "problems",
+        "records",
+        "supplierscount",
+        "всего",
+        "количество",
+        "apartments",
+        "flats",
+        "lots",
+        "count_all",
+        "records_count",
+        "items_count",
+        "entries",
+        "mineopen",
+        "mine_open",
+        "mineoverdue",
+        "mine_overdue",
+        "minetoday",
+        "mine_today",
+        "visibleopen",
+        "visible_overdue",
+        "counters",
+        "attention",
+        "unassigned"
+      ]
+    },
+    "payment_terms": {
+      "note": "Условия оплаты: аванс, процент, рассрочка",
+      "priority": 64,
+      "roles": [
+        "numeric",
+        "track"
+      ],
+      "value_range": [
+        0,
+        100
+      ],
+      "canonical": [
+        "percent_min",
+        "percent_max",
+        "advance",
+        "installment",
+        "installments",
+        "prepayment",
+        "аванс",
+        "предоплата",
+        "рассрочка"
+      ]
+    },
+    "calc_metric": {
+      "note": "Расчётные показатели аналитики",
+      "priority": 50,
+      "roles": [
+        "numeric",
+        "track"
+      ],
+      "canonical": [
+        "actual_ppm",
+        "calculation_indicator",
+        "calculation_method",
+        "calculation_month",
+        "price_delta_day",
+        "max_rise",
+        "средняя_цена",
+        "расчёт"
+      ]
+    },
+    "crm_entity": {
+      "note": "Сущность CRM: карточка, клиент, сделка, контрагент",
+      "priority": 60,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "card",
+        "cardclient",
+        "card_client",
+        "carddeal",
+        "card_deal",
+        "cardno",
+        "card_no",
+        "dealno",
+        "deal_no",
+        "client",
+        "contact",
+        "company",
+        "lead",
+        "counteragent",
+        "cc",
+        "checklistjson",
+        "brandbook",
+        "сделка",
+        "клиент",
+        "карточка",
+        "контрагент",
+        "franchise",
+        "tenant",
+        "role",
+        "permission",
+        "assignepermission",
+        "Франшиза",
+        "роль",
+        "право",
+        "operators",
+        "role_id",
+        "worker"
+      ]
+    },
+    "tags": {
+      "note": "Метки и теги записи",
+      "priority": 52,
+      "roles": [
+        "group",
+        "track"
+      ],
+      "canonical": [
+        "labels",
+        "label",
+        "tags",
+        "tag",
+        "метки",
+        "теги",
+        "ярлыки",
+        "folder",
+        "form",
+        "group",
+        "группа",
+        "папка",
+        "форма"
+      ]
+    },
+    "diff": {
+      "note": "Колонки сравнения снимков (было/стало)",
+      "priority": 58,
+      "roles": [
+        "track",
+        "name_field"
+      ],
+      "canonical": [
+        "было",
+        "стало",
+        "поле",
+        "значение",
+        "изменение",
+        "старое",
+        "новое",
+        "old",
+        "new",
+        "prev_value"
       ]
     }
   },
@@ -769,6 +1608,46 @@
         "floors_total"
       ],
       "formula": "{floor} / {floors_total}"
+    },
+    {
+      "name": "kitchen_share",
+      "needs": [
+        "kitchen_area",
+        "area"
+      ],
+      "formula": "{kitchen_area} / {area} * 100"
+    },
+    {
+      "name": "living_share",
+      "needs": [
+        "living_area",
+        "area"
+      ],
+      "formula": "{living_area} / {area} * 100"
+    },
+    {
+      "name": "discount_rub",
+      "needs": [
+        "price",
+        "discount"
+      ],
+      "formula": "{price} * {discount} / 100"
+    },
+    {
+      "name": "floor_share",
+      "needs": [
+        "floor",
+        "floors_total"
+      ],
+      "formula": "{floor} / {floors_total} * 100"
+    },
+    {
+      "name": "area_per_room",
+      "needs": [
+        "area",
+        "rooms"
+      ],
+      "formula": "{area} / {rooms}"
     }
   ],
   "_checks_rules": [
@@ -813,6 +1692,53 @@
       "min": 0,
       "max": 20,
       "advice": "Комнат обычно 0–20"
+    },
+    {
+      "field": "ceiling_height",
+      "test": "range",
+      "min": 1.5,
+      "max": 12,
+      "advice": "высота потолков в метрах — обычно 2,5–6"
+    },
+    {
+      "field": "kitchen_area",
+      "test": "range",
+      "min": 0,
+      "max": 200,
+      "advice": "площадь кухни больше 200 м² встречается редко — проверьте единицы"
+    },
+    {
+      "field": "living_area",
+      "test": "range",
+      "min": 0,
+      "max": 400,
+      "advice": "жилая площадь не может превышать общую"
+    },
+    {
+      "field": "build_year",
+      "test": "range",
+      "min": 1900,
+      "max": 2100,
+      "advice": "год постройки вне разумного диапазона — вероятно, это не год"
+    },
+    {
+      "field": "discount",
+      "test": "range",
+      "min": 0,
+      "max": 100,
+      "advice": "скидка в процентах вне 0…100"
+    },
+    {
+      "field": "mortgage",
+      "test": "positive",
+      "advice": "ипотечный платёж должен быть больше нуля"
+    },
+    {
+      "field": "quantity",
+      "test": "range",
+      "min": 0,
+      "max": 5000000,
+      "advice": "подозрительно большой счётчик lots/объектов"
     }
   ]
 }

@@ -10,6 +10,57 @@ from pathlib import Path
 
 
 # ──────────────────────────────────────────────────────────────
+#  МАСКИРОВАНИЕ СЕКРЕТОВ В URL (только отображение!)
+# ──────────────────────────────────────────────────────────────
+# Некоторые внешние API носят ключ доступа прямо в пути URL
+# (напр. .../24381f46/6878e75f5a0cd/ у JCat и 32-ричный hex у
+# Profitbase). Полные URL попадают в redcat_scraper.log, журнал API
+# и консоль — при печати/логировании надо обрезать такие сегменты.
+# ВАЖНО: фактические запросы используют оригинальный URL; функция
+# применяется ТОЛЬКО к строкам логов/печати.
+#
+# Сегмент пути считается секретом, если:
+#   • это hex-строка [0-9a-fA-F] длиной >= 8, содержащая хотя бы
+#     одну букву (чисто цифровые id вроде региона не трогаем); либо
+#   • это base64-подобная строка [0-9A-Za-z] длиной >= 20 со смешением
+#     цифр и букв.
+_SECRET_HEX_SEG = re.compile(r"[0-9a-fA-F]{8,}")
+_SECRET_B64_SEG = re.compile(r"[0-9A-Za-z]{20,}")
+# Сегмент пути: сразу после '/', до следующего '/', '?', '#' и т.п.
+_PATH_SEG_RE = re.compile(r"/([0-9A-Za-z]{8,})")
+
+
+def _seg_is_secret(seg: str) -> bool:
+    """Похож ли сегмент пути на вшитый токен/ключ?"""
+    if not seg:
+        return False
+    if _SECRET_HEX_SEG.fullmatch(seg):
+        # hex-токен: обязательна хотя бы одна буква a-f (иначе это
+        # обычный числовой идентификатор — не маскируем).
+        return any(c.isalpha() for c in seg)
+    if len(seg) >= 20 and _SECRET_B64_SEG.fullmatch(seg):
+        return any(c.isdigit() for c in seg) and any(c.isalpha() for c in seg)
+    return False
+
+
+def mask_url_secrets(text):
+    """Маскирует сегменты путей URL, похожие на токены (первые 6 символов + '…').
+
+    Работает по любой строке: затрагивает только части вида `/сегмент`,
+    query-параметры и хосты не меняются. Принимает не-URL без изменений.
+    Только для логов/печати/журнала — запросы не трогать!
+    """
+    if not isinstance(text, str) or "/" not in text:
+        return text
+
+    def _rep(m):
+        seg = m.group(1)
+        return "/" + seg[:6] + "…" if _seg_is_secret(seg) else m.group(0)
+
+    return _PATH_SEG_RE.sub(_rep, text)
+
+
+# ──────────────────────────────────────────────────────────────
 #  ОПИСАНИЕ ИСТОЧНИКА
 # ──────────────────────────────────────────────────────────────
 @dataclass
@@ -31,6 +82,13 @@ class SourceSpec:
     split_values_name_field: str = ""
     split_child_name_field: str = ""
     split_values_extra: tuple = ()
+    # Колонки, которые ВМЕСТЕ отличают одну строку фида от другой. Нужен
+    # для фидов, где id повторяется у разных объектов: у redcat
+    # regulations на 100 строк страницы приходится 22 уникальных id
+    # (остальные — тот же регламент для разных ЖК), и дедуп по id
+    # схлопывал их в одну строку, теряя ~78% данных. Пусто = прежнее
+    # поведение по id_field.
+    unique_key: tuple = ()
     overflow_sort: str | None = None
 
     # --- обход лимита окна пагинации ---
@@ -39,6 +97,11 @@ class SourceSpec:
     split_values_field: str = "id"
     concurrency: int = 8
     split_url_template: str = ""
+    # Имя колонки, в которую записывается значение дробления, из которого
+    # получена строка. Нужен для цепочек с обязательным фильтром по региону:
+    # housing_complexes, обойдя регионы, клеймит каждый ЖК его region_id, и
+    # дочерний apartments_estates подставляет именно этот регион в URL.
+    split_stamp_field: str = ""
     preprocess: str = ""
 
     # --- нормализация ---
@@ -54,6 +117,10 @@ class SourceSpec:
     track_fields: list = field(default_factory=list)
     positive_fields: list = field(default_factory=list)
     required_fields: list = field(default_factory=list)
+    # --- самосогласованность числовых полей (redcat.quality.anomalies) ---
+    # Пример: [{"field": "price_m2", "ratio": ["price", "total_area"],
+    #          "tolerance": 0.15}] — поле field должно ≈ ratio[0]/ratio[1].
+    consistency_checks: list = field(default_factory=list)
 
     enabled: bool = True
     depends_on: list = field(default_factory=list)
@@ -128,6 +195,14 @@ class SourceSpec:
     # --- пул ---
     external: bool = False
 
+    # --- область авторизации ---
+    # Какими заголовками источник ходит в API. Пусто = портал недвижимости
+    # (`Authorization: Bearer $REDCAT_TOKEN`). Значение "crm" = RedCat CRM:
+    # там токен выдаёт вход по логину/паролю, живёт 12 часов и передаётся в
+    # заголовках `X-Auth-Token` + `X-Tenant-Id` (Bearer CRM не понимает).
+    # Сборщик для таких источников берёт сессию из `crm_auth.session()`.
+    auth_realm: str = ""
+
     # --- сверка с другой таблицей (обычно — Redcat) ---
     # Формат:
     #   {
@@ -178,9 +253,16 @@ def register(spec: SourceSpec) -> SourceSpec:
     return spec
 
 
-def all_sources(only=None) -> list:
-    """Источники в порядке зависимостей (топологическая сортировка)."""
-    specs = [s for s in _REGISTRY.values() if s.enabled]
+def all_sources(only=None, include_disabled=False) -> list:
+    """Источники в порядке зависимостей (топологическая сортировка).
+
+    include_disabled=True — вернуть и припаркованные спеки. Они выключены из
+    сбора, но остаются описанием формы данных: по ним сверяются инварианты
+    конфигов (составной unique_key, отсутствие REGION-дробления) и диагностика
+    «что вообще описано в config/sources/». Выключенные родители-справочники,
+    кстати, попадали в выдачу и раньше — их подтягивает обход зависимостей.
+    """
+    specs = [s for s in _REGISTRY.values() if s.enabled or include_disabled]
     if only:
         wanted = set(only)
         changed = True
@@ -229,8 +311,19 @@ def load_from_dir(directory) -> int:
     directory = Path(directory)
     if not directory.exists():
         return 0
+    # Ленивый импорт: spec_validator тянет реестр целиком; к моменту
+    # вызова загрузки registry уже полностью импортирован — цикла нет.
+    from redcat.sources import spec_validator
     loaded = 0
     for path in sorted(directory.glob("*.json")):
+        # Рядом со спеками живут отчёты автогенератора (`*_report.json`): это
+        # тоже списки с `key` и `url`, и по всем строкам ключа совпадают с
+        # ключами боевых спеков. load_from_dir зарегистрировал бы их как
+        # источники, а `register()` перезаписывает по key — то есть пустым
+        # описанием был бы заменён рабочий спек (проверено на 157 строках
+        # отчёта фидов). Отчёт — не описание источника.
+        if path.name.endswith("_report.json"):
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 payload = json.load(f)
@@ -248,6 +341,26 @@ def load_from_dir(directory) -> int:
                               path.name, e)
                 print(f"  ⚠️ Источник в {path.name} пропущен: {e}")
                 continue
+            # Статическая валидация спека: непонятный preprocess или
+            # несуществующие колонки в derived ловим здесь и сразу, с
+            # именем файла, а не молча собираем кривые данные.
+            # Критичные проблемы (error) — источник НЕ регистрируется
+            # (он собирался бы заведомо неверно), но весь сбор не роняем:
+            # остальные источники грузятся и собираются как обычно.
+            problems = spec_validator.check_spec(spec)
+            for level, msg in problems:
+                if level == "error":
+                    logging.error("Источник %s (%s): %s", path.name, spec.key, msg)
+                else:
+                    logging.warning("Источник %s (%s): %s", path.name, spec.key, msg)
+            errors = [msg for lvl, msg in problems if lvl == "error"]
+            warnings = [msg for lvl, msg in problems if lvl != "error"]
+            for w in warnings:
+                print(f"  ⚠️ [{path.name}] {w}")
+            if errors:
+                print(f"  ❌ Источник {path.name} ('{spec.key}') пропущен: "
+                      f"{'; '.join(errors)}")
+                continue
             register(spec)
             loaded += 1
     return loaded
@@ -263,7 +376,7 @@ def _spec_from_dict(d: dict) -> SourceSpec:
                         d.get("key"), ", ".join(sorted(unknown)))
     clean = {k: v for k, v in d.items() if k in known}
     for tuple_field in ("next_link_path", "data_path", "total_path",
-                        "split_values_extra"):
+                        "split_values_extra", "unique_key"):
         if tuple_field in clean and isinstance(clean[tuple_field], list):
             clean[tuple_field] = tuple(clean[tuple_field])
     return SourceSpec(**clean)

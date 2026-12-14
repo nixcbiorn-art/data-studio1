@@ -65,8 +65,7 @@ from redcat.data.do_stats import (  # noqa: F401
     crosstab,
 )
 from redcat.data.do_sql import (  # noqa: F401
-    _FORBIDDEN_STMT,
-    _FORBIDDEN_KEYWORD,
+    _FORBIDDEN_WORDS,
     _is_safe_sql,
     run_sql,
 )

@@ -104,7 +104,10 @@ class HostRateLimiters:
         host = host_of(url)
         with self._lock:
             b = self._buckets.get(host)
-            if b is None or b.rate != rps:
+            if b is None:
+                # Один бакет на хост: лимит защищать надо ХОСТ, а не отдельный
+                # спек. Пересоздание при втором спеке с другим rps стирало бы
+                # активный cooldown (on_rate_limit) и долбило забитый API.
                 b = TokenBucket(rps)
                 self._buckets[host] = b
             return b
@@ -290,6 +293,11 @@ def parse_retry_after(headers, default: float = 0.0) -> float:
         # Если это unix timestamp — сравниваем с текущим временем.
         # Если это «секунд до сброса» — это маленькое число, вернём как есть.
         now = time.time()
+        # Значения >= 1e12 — это unix-время в МИЛЛИсекундах (типично для
+        # X-RateLimit-Reset у многих API). Без нормализации они трактовались
+        # как секунды и уводили last в тысячелетия — бакет не пополнялся.
+        if reset >= 1_000_000_000_000:
+            reset /= 1000.0
         if reset > 1_000_000_000:  # unix timestamp (после 2001 года)
             if reset > now:
                 return reset - now
@@ -299,3 +307,25 @@ def parse_retry_after(headers, default: float = 0.0) -> float:
         return max(0.0, reset)
 
     return max(0.0, float(default))
+
+
+def wait_until_allowed(try_consume, sleep, cap_sec: float,
+                       step_cap: float = 30.0, monotonic=time.monotonic):
+    """Крутит try_consume(), спит возвращённые паузы, пока не разрешат идти.
+
+    Возвращает суммарное логическое время ожидания. try_consume() сам
+    расходует токен на ветке «можно» — поэтому после выхода запрос идёт
+    уже с потреблённым токеном, а не «мимо кассы». cap_sec — потолок:
+    гигантский/битый Retry-After не должен подвешивать прогон навсегда.
+    """
+    started = monotonic()
+    waited = 0.0
+    while True:
+        wait = try_consume()
+        if wait <= 0:
+            return waited
+        if (monotonic() - started) + wait > cap_sec:
+            return waited  # уперлись в потолок — идём, не зависая
+        nap = min(wait, step_cap)
+        sleep(nap)
+        waited += nap

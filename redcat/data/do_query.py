@@ -1,7 +1,7 @@
 """do_query — построение WHERE, постраничные выборки и полный обход таблицы."""
 from __future__ import annotations
 
-from redcat.data.do_core import DataError, MAX_PAGE_SIZE, OPERATORS, OPERATOR_LABELS, _check_columns, _chunks, _col_sql, _columns, _is_numeric, _safe_ident, connect_ro
+from redcat.data.do_core import DataError, MAX_PAGE_SIZE, OPERATORS, OPERATOR_LABELS, _check_columns, _chunks, _col_sql, _columns, _order_sql, _safe_ident, connect_ro
 
 
 # ──────────────────────────────────────────────────────────────
@@ -89,9 +89,7 @@ def query(db_path, table, filters=None, match="AND", sort=None, desc=False,
         order = ""
         if sort:
             _check_columns(conn, table, [sort])
-            col, num = _col_sql(conn, table, sort)
-            expr = num if _is_numeric(conn, table, sort) else col
-            order = f'ORDER BY {expr} {"DESC" if desc else "ASC"}'
+            order = "ORDER BY " + _order_sql(conn, table, sort, desc)
 
         col_sql = ", ".join(f'"{_safe_ident(c)}"' for c in cols)
         rows = conn.execute(
@@ -116,7 +114,9 @@ def iter_all(db_path, table, filters=None, match="AND", select=None,
         order = ""
         if sort:
             _check_columns(conn, table, [sort])
-            order = f'ORDER BY "{_safe_ident(sort)}" {"DESC" if desc else "ASC"}'
+            # без того же числового порядка экспорт расходился бы с тем,
+            # что пользователь видел на странице
+            order = "ORDER BY " + _order_sql(conn, table, sort, desc)
         col_sql = ", ".join(f'"{_safe_ident(c)}"' for c in cols)
         sql = f'SELECT {col_sql} FROM "{_safe_ident(table)}" {where} {order}'
         if limit:

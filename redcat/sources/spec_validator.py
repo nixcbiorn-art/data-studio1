@@ -35,7 +35,78 @@ from redcat.sources import registry as src
 
 _SPEC_FIELDS = set(src.SourceSpec.__dataclass_fields__)
 _TUPLE_FIELDS = ("next_link_path", "data_path", "total_path",
-                 "split_values_extra", "cursor_path")
+                 "split_values_extra", "cursor_path", "unique_key")
+
+# Слова, которые могут встретиться в derived-выражении и не являются
+# именами колонок (eval допускает булевы операторы и константы).
+_EXPR_KEYWORDS = {"and", "or", "not", "if", "else", "True", "False", "None"}
+
+
+def _derived_identifiers(expr: str) -> list:
+    """Имена-идентификаторы из арифметики/логики derived-выражения."""
+    import re as _re
+    idents = _re.findall(r"[A-Za-z_][A-Za-z0-9_]*", str(expr))
+    return [i for i in idents if i not in _EXPR_KEYWORDS]
+
+
+def check_spec(spec) -> list:
+    """Статическая (без сети) проверка спека. Возвращает [(level, msg), ...].
+
+    level: "error" — источник будет собирать неверные данные (или упадёт
+    на первой же странице), загрузчик должен пропустить такой спек с
+    понятным сообщением и именем файла; "warning" — сбор пойдёт, но
+    часть значений будет заглушена (None).
+
+    Проверяется:
+      • preprocess — зарегистрирован ли он в PREPROCESSORS (раньше
+        unknown молча игнорировался условием `in PREPROCESSORS`);
+      • parse_strategy / pagination_strategy — зарегистрированы ли;
+      • derived-выражения — ссылаются ли идентификаторы на реальные
+        выходные колонки (mapping + сами derived). Если mapping пуст,
+        колонки = сырые имена flattened-записи, статически не проверить —
+        не трогаем.
+    """
+    problems = []
+
+    pp = getattr(spec, "preprocess", "") or ""
+    if pp and pp not in src.PREPROCESSORS:
+        problems.append(("error",
+                         f"незарегистрированный preprocess «{pp}». "
+                         f"Доступны: {', '.join(sorted(src.PREPROCESSORS))}"))
+
+    for field_name, strategy, reg in (
+        ("parse_strategy", spec.parse_strategy, src.PARSERS),
+        ("pagination_strategy", spec.pagination_strategy, src.PAGINATORS),
+    ):
+        if strategy and strategy not in reg:
+            problems.append(("error",
+                             f"неизвестная стратегия {field_name} «{strategy}». "
+                             f"Доступны: {', '.join(sorted(reg))}"))
+
+    # fetch_strategy проверяем мягко: часть фетчеров («http», «imap»)
+    # регистрируется в redcat/collection и может быть ещё не импортирована
+    # в момент загрузки (web/tools/bot) — не роняем источник из-за порядка
+    # импортов, только предупреждаем.
+    fs = getattr(spec, "fetch_strategy", "") or ""
+    if fs and fs not in src.FETCHERS:
+        problems.append(("warning",
+                         f"fetch_strategy «{fs}» ещё не зарегистрирована "
+                         f"(импортируется вместе с redcat.collection)"))
+
+    # derived: идентификаторы должны существовать среди выходных колонок.
+    derived = getattr(spec, "derived", None) or {}
+    mapping = getattr(spec, "mapping", None) or {}
+    if derived and mapping:
+        columns = set(mapping.keys()) | set(derived.keys())
+        for name, expr in derived.items():
+            unknown = [i for i in _derived_identifiers(expr)
+                       if i not in columns]
+            if unknown:
+                problems.append(("warning",
+                                 f"derived «{name}» = {expr!r} ссылается на "
+                                 f"несуществующие колонки {unknown} — всегда None. "
+                                 "Используй post-mapping имена колонок."))
+    return problems
 
 
 def to_spec(spec_dict) -> tuple:
@@ -55,6 +126,82 @@ def to_spec(spec_dict) -> tuple:
         return src.SourceSpec(**clean), None
     except (TypeError, ValueError) as e:
         return None, f"spec не собран: {e}"
+
+
+def _kind_of(ann) -> str:
+    """Вид поля по аннотации dataclass: path/list/dict/int/bool/str/other."""
+    a = str(ann)
+    if "tuple" in a:
+        return "path"          # путь в ответе: ("data", "attributes")
+    if "list" in a:
+        return "list"
+    if "dict" in a:
+        return "dict"
+    if "bool" in a:
+        return "bool"
+    if "int" in a:
+        return "int"
+    if "str" in a:
+        return "str"
+    return "other"
+
+
+_OPTIONAL_KINDS = {"int", "str"}   # max_records: int | None, overflow_sort: str | None
+
+
+def shape_errors(spec_dict) -> list:
+    """Ошибки ФОРМЫ полей черновика — до сборки спека.
+
+    dataclass аннотации не проверяет: «data_path»: 123 или «numeric_fields»:
+    "price" проходят валидатор, ложатся в config/sources/*.json и молча
+    ломают сбор — ровно тот класс «тихой потери данных», от которого проект
+    защищается везде. Здесь черновик сверяется с заявленным типом поля и
+    человек получает внятную причину ещё до записи файла.
+    """
+    errors = []
+    fields = src.SourceSpec.__dataclass_fields__
+    for name, value in (spec_dict or {}).items():
+        if name not in fields or value is None:
+            continue
+        kind = _kind_of(fields[name].type)
+        nullable = "None" in str(fields[name].type)
+        if kind == "path":
+            ok = isinstance(value, str) or (
+                isinstance(value, (list, tuple))
+                and all(isinstance(x, str) for x in value))
+            if not ok:
+                errors.append(f"поле «{name}» — путь в ответе: строка или список "
+                              f"строк, а получен {type(value).__name__} {value!r:.80}")
+        elif kind == "list":
+            if not isinstance(value, (list, tuple)):
+                errors.append(f"поле «{name}» должно быть списком, а получен "
+                              f"{type(value).__name__} {value!r:.80}")
+            elif name != "consistency_checks" and any(
+                    not isinstance(x, str) for x in value):
+                bad = [x for x in value if not isinstance(x, str)]
+                errors.append(f"элементы «{name}» — имена колонок (строки), "
+                              f"а среди них {bad[:3]!r}")
+        elif kind == "dict":
+            if not isinstance(value, dict):
+                errors.append(f"поле «{name}» должно быть объектом {{…}}, а "
+                              f"получен {type(value).__name__} {value!r:.80}")
+            elif name == "derived" and any(not isinstance(v, str)
+                                           for v in value.values()):
+                errors.append("значения «derived» — выражения-строки")
+        elif kind == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                if not (nullable and value == ""):
+                    errors.append(f"поле «{name}» — целое число, а получен "
+                                  f"{type(value).__name__} {value!r:.60}")
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                errors.append(f"поле «{name}» — да/нет (true/false), а получен "
+                              f"{type(value).__name__} {value!r:.60}")
+        elif kind == "str":
+            if not isinstance(value, str) and not (nullable and value == ""):
+                errors.append(f"поле «{name}» — строка, а получен "
+                              f"{type(value).__name__} {value!r:.60}")
+    return errors
 
 
 def _is_number(v) -> bool:
@@ -111,6 +258,13 @@ def validate_on_sample(spec_dict, raw, max_items: int = 100) -> dict:
             "level": "critical", "field": "spec", "message": err,
             "advice": "Проверьте черновик описания."})
         return result
+
+    # -- Статическая проверка спека (preprocess/стратегии/derived) —
+    # те же проверки, что выполняет загрузчик load_from_dir.
+    for level, msg in check_spec(spec):
+        result["warnings"].append({
+            "level": level, "field": "spec", "message": msg,
+            "advice": "См. описание поля в sources*.json / README."})
 
     # -- Стратегии зарегистрированы?
     for kind, strategy, registry in (

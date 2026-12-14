@@ -5,17 +5,53 @@ from pathlib import Path
 from redcat.core import api_guard
 from redcat.data import dataops
 from redcat.quality import completeness
+from redcat.quality import drift
 from redcat.data import field_labels
 from redcat.data import studio_store as store
-from redcat.web.web_config import DATA_DB, SOURCES_DIR, SOURCES_EXT_DIR, STUDIO_DB
+from redcat.web.web_config import DATA_DB, SOURCES_DIR, SOURCES_EXT_DIR, STATS_DB, STUDIO_DB
 from redcat.web.web_crosscheck import _cross_check_report
-from redcat.web.web_data import anomalies_list, db_for_table, id_field_for, load_specs, name_field_for, parse_query, record_series, resolve_sql_db, runs_history, source_files, sql_databases
+from redcat.web.web_data import _read_reason, anomalies_list, db_for_table, id_field_for, load_specs, name_field_for, parse_query, record_series, resolve_sql_db, runs_history, source_files, sql_databases
+from redcat.web.web_http_util import sanitize_filename
 from redcat.web.web_runners import RUNNER, TOOLS_RUNNER, tools_list
 from redcat.web.web_telegram import telegram_status
 
 
+def _with_reason(payload: dict, key: str) -> dict:
+    """Объясняет пустой ответ, если он пуст из-за сбоя чтения.
+
+    Пустой список «запусков нет» и «не удалось открыть базу» для
+    интерфейса раньше не отличались. Теперь, пока функция не смогла
+    прочитать, ответ несёт причину в поле reason.
+    """
+    reason = _read_reason(key)
+    if reason:
+        payload["reason"] = reason
+    return payload
+
+
 class GetRoutes:
     """Маршруты GET /api/*."""
+
+    @staticmethod
+    def _bounded_int(value, name, default, minimum=1, maximum=500):
+        """(число, ошибка) для параметра из query.
+
+        Мусор раньше либо молча превращался в дефолт, либо ронял ответ в 500.
+        Подчёркивания не принимаем: int("12_345") == 12345 — опечатка,
+        а не число.
+        """
+        if value is None or str(value).strip() == "":
+            return default, None
+        text = str(value).strip()
+        if "_" in text:
+            return None, f"{name}={value} — подчёркивания недопустимы"
+        try:
+            num = int(text)
+        except ValueError:
+            return None, f"«{value}» — {name} должен быть целым числом"
+        if not minimum <= num <= maximum:
+            return None, f"{name}={num} вне диапазона {minimum}…{maximum}"
+        return num, None
 
     def _api_get(self, route, p):
         one = lambda k, d=None: p.get(k, [d])[0]  # noqa: E731
@@ -24,14 +60,9 @@ class GetRoutes:
         if route == "meta":
             return self._send(self._meta())
 
-        if route == "tools":
-            return self._send({"items": tools_list()})
-
-        if route == "tool_state":
-            return self._send(TOOLS_RUNNER.state(int(one("since", 0))))
-
-        if route == "telegram_status":
-            return self._send(telegram_status())
+        if route == "health":
+            from redcat.web import web_health
+            return self._send(web_health.collect())
 
         if route == "tools":
             return self._send({"items": tools_list()})
@@ -177,8 +208,10 @@ class GetRoutes:
             return self._send(self._record(one("table"), one("id")))
 
         if route == "record_series":
-            return self._send({"series": record_series(
-                one("source"), one("id"), one("field"))})
+            return self._send(_with_reason(
+                {"series": record_series(
+                    one("source"), one("id"), one("field"))},
+                "record_series"))
 
         if route == "crosschecks":
             from redcat.quality import crosschecks
@@ -199,16 +232,30 @@ class GetRoutes:
             return self._send(self._related(one("table"), one("id")))
 
         if route == "runs":
-            return self._send({"runs": runs_history()})
+            return self._send(_with_reason({"runs": runs_history()},
+                                           "runs_history"))
 
         if route == "anomalies":
-            return self._send({"items": anomalies_list(
-                one("severity") or None, one("source") or None,
-                one("kind") or None)})
+            return self._send(_with_reason(
+                {"items": anomalies_list(
+                    one("severity") or None, one("source") or None,
+                    one("kind") or None)}, "anomalies_list"))
 
         if route == "edits":
             return self._send({"items": store.list_edits(
                 STUDIO_DB, one("source") or None)})
+
+        if route == "edit_audit":
+            # /api/edits показывает ВСЕ правки, включая те, которые после
+            # пересбора никуда не ложатся. Ревизия объясняет почему — и её
+            # нужно давать тому, кто правки делает, то есть web-пользователю,
+            # а не только консоли (redcat.tools.audit_edits).
+            from redcat.data import edit_audit
+            res = edit_audit.audit_edits(STUDIO_DB, DATA_DB,
+                                         source=one("source") or None)
+            res["report"] = edit_audit.format_report(res)
+            res["rows"] = edit_audit.to_csv_rows(res)
+            return self._send(res)
 
         if route == "edit_history":
             return self._send({"items": store.edit_history(
@@ -267,6 +314,23 @@ class GetRoutes:
         if route == "run":
             return self._send(RUNNER.state(int(one("since", 0))))
 
+        if route == "scan_sources_result":
+            # Состояние потокового сканера источников + события после since.
+            # Без job отдаём последний запуск: после перезагрузки страницы
+            # результат не пропадает, пока джоб жив в памяти.
+            from redcat.web import web_scan_sources
+            try:
+                since = int(one("since", 0) or 0)
+            except (TypeError, ValueError):
+                since = 0
+            return self._send(web_scan_sources.job_result(one("job", ""),
+                                                          since))
+
+        if route == "scan_result":
+            # Прогресс/итог фоновой разведки сайта (POST /api/scan_site async).
+            from redcat.web import web_scan
+            return self._send(web_scan.job_result(one("job", "")))
+
         if route == "files":
             return self._send({"items": self._files()})
 
@@ -314,5 +378,180 @@ class GetRoutes:
             return self._send({"groups": completeness.completeness_by_group(
                 db, table, spec, one("group_field"),
                 q.get("filters"), q.get("match", "AND"))})
+
+        if route == "completeness_history":
+            # Динамика заполненности по запускам: текущий срез отвечает
+            # «сколько заполнено сейчас», этот — «куда движется».
+            table = one("table")
+            if not table:
+                return self._error(
+                    "Не указан источник: передайте table=<ключ источника>")
+            limit, err = self._bounded_int(one("limit", ""), "limit", 60)
+            if not err:
+                runs, err = self._bounded_int(one("runs", ""), "runs", 10)
+            if err:
+                return self._error(err)
+            points = drift.load_completeness_history(STATS_DB, table, limit=limit)
+            trend = drift.load_field_completeness_trend(STATS_DB, table, runs=runs)
+            payload = {"source": table, "points": points, "trend": trend,
+                       "runs_shown": limit}
+            errors = drift.read_errors()
+            reason = (errors.get(f"completeness_history:{table}")
+                      or errors.get(f"field_trend:{table}"))
+            # Два рода подписи нельзя сливать в одно поле: интерфейс по тексту
+            # не отличит «сломано» от «ещё не было» и станет пугать человека, у
+            # которого студия только что установлена.
+            kind = "broken" if reason else None
+            if not reason and not points:
+                # Нуль точек без подписи неотличим от «запусков не было»:
+                # опечатка в ключе источника годами выглядит как пустой ряд.
+                total = drift.history_row_count(STATS_DB)
+                if total is None:
+                    reason = errors.get("history_size") or drift.read_errors().get(
+                        "history_size", "историю заполненности не прочитать")
+                    kind = "broken"
+                elif total == 0:
+                    reason = ("в истории заполненности пока нет ни одной точки — "
+                              "ряд наполняется с каждого сбора")
+                    kind = "empty"
+                else:
+                    reason = (f"источник «{table}» в истории заполненности не "
+                              f"найден — в ряду {total} точек других источников; "
+                              "проверьте ключ")
+                    kind = "empty"
+            if reason:
+                payload["reason"] = reason
+                payload["reason_kind"] = kind or "broken"
+            return self._send(payload)
+        if route == "mail_overview":
+            return self._send(self._mail_overview(p))
+
+        if route == "mail_list":
+            return self._send(self._mail_list(p))
+
+        if route == "mail_message":
+            return self._send(self._mail_message(p))
+
+        if route == "mail_settings_status":
+            return self._send(self._mail_settings_status())
+
+        if route == "mail_chat_info":
+            return self._send(self._mail_chat_info())
+
+        if route == "mail_notify_status":
+            return self._send(self._mail_notify_status())
+
+        if route == "mail_view_status":
+            return self._send(self._mail_view_status(p))
+
+        if route == "mail_smtp_status":
+            return self._send(self._mail_smtp_status())
+
+        if route == "mail_policy_status":
+            return self._send(self._mail_policy_status())
+
+        if route == "mail_actions_list":
+            return self._send(self._mail_actions_list(p))
+
+        if route == "mail_labels_list":
+            return self._send(self._mail_labels_list())
+
+        if route == "mail_labels_for":
+            return self._send(self._mail_labels_for(p))
+
+        if route == "mail_templates_list":
+            return self._send(self._mail_templates_list())
+        if route == "mail_threads":
+            return self._send(self._mail_threads(p))
+
+        if route == "mail_contacts":
+            return self._send(self._mail_contacts(p))
+
+        if route == "mail_smtp_ready":
+            from redcat.web.web_mail_send import smtp_ready
+            return self._send(smtp_ready())
+
+        if route == "mail_tasks":
+            return self._send(self._mail_tasks(p))
+
+        if route == "mail_task_rules":
+            return self._send(self._mail_task_rules_list(p))
+
+        if route == "hub":
+            from redcat.web.web_hub import status
+            return self._send(status())
+
+        if route == "mail_label_tasks_config":
+            from redcat.web.web_mail_label_tasks import get_config
+            return self._send({"config": get_config()})
+
+        if route == "stream":
+            return self._api_stream(p)
+
+        if route == "stream_status":
+            return self._api_stream_status_safe(p)
+
+        if route == "mail_notify_filters":
+            from redcat.web.web_mail_notify_filters import get as _get_f
+            return self._send(_get_f())
+
+        if route == "mail_saved_list":
+            from redcat.web.web_mail_saved import list_saved, stats as _st
+            q = self._one(p, "q") or ""
+            return self._send({"items": list_saved(q),
+                              "stats": _st()})
+
+        if route == "mail_saved_file":
+            from redcat.web.web_mail_saved import file_path, get_saved
+            try:
+                sid = int(self._one(p, "id", 0) or 0)
+            except (TypeError, ValueError):
+                sid = 0
+            path = file_path(sid)
+            if not path:
+                return self._error("Файл не найден", 404)
+            meta = get_saved(sid) or {}
+            # fname уходит в Content-Disposition, а он собран из сохранённых
+            # данных письма — без фильтра можно передать перенос строки и
+            # дописать собственный заголовок.
+            fname = sanitize_filename(meta.get("filename") or path.name,
+                                      "message.eml")
+            body = path.read_bytes()
+            return self._send(body, 200, "message/rfc822", {
+                "Content-Disposition": 'attachment; filename="%s"' % fname
+            })
+
+        if route == "mail_contacts_tree":
+            from redcat.web.web_mail_contacts_tree import build_contacts_tree
+            def _int(k, d):
+                try:
+                    return int(self._one(p, k, d) or d)
+                except (TypeError, ValueError):
+                    return d
+            return self._send(build_contacts_tree(
+                days=_int("days", 90),
+                min_count=_int("min_count", 1),
+                only_unread=str(self._one(p, "unseen", "0")) in ("1", "true"),
+                group_by_subject=str(self._one(p, "subjects", "0")) in ("1", "true"),
+            ))
+
+        # Экран CRM (вход, ключи, CRM-источники) — своим миксином: ему нужны
+        # только свои четыре маршрута, и тащить их в общий список незачем.
+        if self._api_crm_get(route, one):
+            return
+
+        # «Лаборатория» (запросы, снимки, связи, обработка, бэкапы, словарь,
+        # оповещения) живёт отдельным миксином: эти два файла и без того по
+        # несколько сотен строк. False означает «не его маршрут» — и мы
+        # спокойно падаем в обычную 404.
+        if self._api_lab_get(route, one):
+            return
+
+        # Стенд контент-менеджера (`/api/stand/*`) — своим миксином и своим
+        # слоем расчётов (redcat/stand/stand_api.py): тот же код, что обслуживает
+        # отдельный сервер на 8899, поэтому цифры каталога в студии и на стенде
+        # не могут разойтись. См. web_routes_stand.
+        if self._api_stand_get(route, p):
+            return
 
         return self._error(f"Неизвестный маршрут: /api/{route}", 404)

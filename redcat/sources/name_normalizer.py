@@ -221,6 +221,104 @@ class Name:
         self.sorted = " ".join(sorted(self.lat.split()))
 
 
+# ──────────────────────────────────────────────────────────────
+#  Оценка по токенам (взвешенное пересечение слов)
+# ──────────────────────────────────────────────────────────────
+# `SequenceMatcher` сравнивает СТРОКИ: «Скай Спутник» против «Скай Спутники»
+# теряет треть длины, а «ЛЮЧЕ» против «Лучи» — одну букву, и то и другое
+# одинаково по силе, хотя слова редкие разные. Токеновая оценка сравнивает
+# МНОЖЕСТВА слов, а каждое слово взвешивает его редкостью по корпусу: шумовое
+# («жилой», «дома», «residence») почти ничего не даёт в знаменателе, редкое
+# («Лучи») — почти всё. Слова связываются не по строгому равенству, а по
+# буквенной схожести (≥ 0,7): так живы и падежи, и опечатки.
+#
+# Режим по умолчанию — «letter»: поведение нормализатора не меняется, пока
+# калибровка (scripts/calibrate_name_scoring.py) не покажет, что токены лучше.
+_TOKEN_NOISE = frozenset("""
+    dom doma domov jiloj jlaja jlye residential apartment apartments complex
+    residence rezidenciya klubniy klub kvartal mikrorayon mkr city park
+    apartamenty zhk
+""".split())
+
+_TOKEN_MIN_RATIO = 0.7
+
+# веса слов по корпусу; ставится set_corpus(), пока пусто — все веса по 1
+_IDF: dict = {}
+_SCORING_MODE = "letter"
+
+
+def set_corpus(names) -> dict:
+    """Посчитать веса слов по корпусу названий и включить их в оценку.
+
+    Корпус — правая сторона сопоставления (справочник), потому что редкость
+    слова меряется именно там: «Парк» в справочнике из 1 339 названий встречается
+    десятки раз и потому дёшево, «Лучи» — один раз и потому дорого.
+    """
+    global _IDF
+    import math
+    df, n = {}, 0
+    for raw in names:
+        x = raw if isinstance(raw, Name) else Name(raw)
+        toks = {t for t in _token_list(x)}
+        if not toks:
+            continue
+        n += 1
+        for t in toks:
+            df[t] = df.get(t, 0) + 1
+    if not n:
+        _IDF = {}
+        return _IDF
+    out = {}
+    for t, c in df.items():
+        w = 1.0 + math.log((n + 1.0) / (c + 0.5))
+        out[t] = 0.25 if t in _TOKEN_NOISE else max(0.25, min(w, 6.0))
+    _IDF = out
+    return out
+
+
+def set_scoring(mode: str) -> str:
+    """letter | token | max | mean — чем оценивается «похоже, но не точно»."""
+    global _SCORING_MODE
+    if mode not in ("letter", "token", "max", "mean"):
+        raise ValueError("неизвестный режим оценки: %s" % mode)
+    _SCORING_MODE = mode
+    return _SCORING_MODE
+
+
+def _token_list(x: "Name") -> list:
+    return [t for t in x.lat.split() if len(t) >= 2]
+
+
+def token_score(a: "Name", b: "Name", idf: dict | None = None) -> float:
+    """Взвешенное пересечение слов, 0..1 (Дайс по множествам с весами)."""
+    weights = _IDF if idf is None else idf
+
+    def w(t: str) -> float:
+        if t in _TOKEN_NOISE:
+            return 0.25                 # шумовое слово почти не весит
+        return weights.get(t, 1.0)
+
+    ta, tb = _token_list(a), _token_list(b)
+    if not ta or not tb:
+        return 0.0
+    tot = sum(w(t) for t in ta) + sum(w(t) for t in tb)
+    if tot <= 0:
+        return 0.0
+    used, inter = set(), 0.0
+    for x in ta:
+        best, bi = 0.0, -1
+        for i, y in enumerate(tb):
+            if i in used:
+                continue
+            r = 1.0 if x == y else SequenceMatcher(None, x, y).ratio()
+            if r > best:
+                best, bi = r, i
+        if bi >= 0 and best >= _TOKEN_MIN_RATIO:
+            used.add(bi)
+            inter += best * w(x)
+    return 2.0 * inter / tot
+
+
 def _pair(a: Name, b: Name) -> tuple[float, str]:
     if not a.norm or not b.norm:
         return 0.0, "empty"
@@ -246,11 +344,21 @@ def _pair(a: Name, b: Name) -> tuple[float, str]:
         # Разница большая — игнорируем эту пару для auto-match.
         # Через hc_aliases.json её всё равно можно задать вручную.
         return 0.5, "contains-too-far"
-    score = max(SequenceMatcher(None, a.lat, b.lat).ratio(),
-                SequenceMatcher(None, a.sorted, b.sorted).ratio())
+    lit = max(SequenceMatcher(None, a.lat, b.lat).ratio(),
+              SequenceMatcher(None, a.sorted, b.sorted).ratio())
+    if _SCORING_MODE == "letter":
+        score, how = lit, "fuzzy"
+    else:
+        tok = token_score(a, b)
+        if _SCORING_MODE == "token":
+            score, how = tok, "tokens"
+        elif _SCORING_MODE == "mean":
+            score, how = (lit + tok) / 2.0, "letter+tokens"
+        else:                                    # "max"
+            score, how = max(lit, tok), ("tokens" if tok > lit else "fuzzy")
     if a.skel == b.skel and len(a.skel) >= 3:
         return max(score, 0.85), "skeleton"   # только подсказка
-    return score, "fuzzy"
+    return score, how
 
 
 def similarity(a, b) -> tuple[float, str]:
@@ -258,10 +366,145 @@ def similarity(a, b) -> tuple[float, str]:
     return _pair(Name(a), Name(b))
 
 
+# ──────────────────────────────────────────────────────────────
+#  Блокирующий индекс: кандидаты вместо полного перебора
+# ──────────────────────────────────────────────────────────────
+# Короткие имена («Лом», «Оне», «ДЖОЙС») теряют слишком много признаков при
+# укрупнении бакетов, и их мало: для них перебор остаётся полным.
+_SHORT_PHON = 8
+
+
+def _trigrams(k: str) -> list:
+    """Триграммы фонетической строки — ловят опечатки и вложенность.
+
+    «хольмэйк» и «хольм» дают общие триграммы, поэтому пара доживает до
+    оценки `_pair`, где решает правило вложенности, а не отбрасывается индексом.
+    """
+    if len(k) < 3:
+        return [k] if k else []
+    return [k[i:i + 3] for i in range(len(k) - 2)]
+
+
+def _buckets(x: "Name") -> list:
+    """Признаки имени, по которым оно попадает в бакеты кандидата.
+
+    Собираются только те, что уже посчитаны в Name: точная форма, склеенная,
+    фонетическая, скелет, слова, цифры, префикс и триграммы.
+    """
+    out = ["N:" + x.norm, "C:" + x.compact, "P:" + x.phon, "S:" + x.skel]
+    for w in x.lat.split():
+        out.append("W:" + w)
+    for d in x.digits:
+        out.append("D:" + d)
+    if x.phon:
+        out.append("p4:" + x.phon[:4])
+        out.extend("T:" + t for t in set(_trigrams(x.phon)))
+        # Обратный префикс: короткое имя часто начало длинного («Скай» ⊂ «Скай Гарден»)
+        for n in (3, 4, 5):
+            if len(x.phon) >= n:
+                out.append("B%d:" % n + x.phon[:n])
+    return [b for b in out if len(b) > 2]
+
+
+def build_index(pool: dict) -> dict:
+    """Инвертированный индекс: признак → список ключей пула."""
+    idx: dict = {}
+    for key, x in pool.items():
+        for b in _buckets(x):
+            idx.setdefault(b, [])
+            lst = idx[b]
+            if key not in lst:
+                lst.append(key)
+    return idx
+
+
+# Признаки, которых самих по себе достаточно, чтобы кандидата досмотреть:
+# точная/склеенная/фонетическая формы, скелет и цифры.
+_STRONG_PREFIXES = ("N:", "C:", "P:", "S:", "D:")
+# Сколько лучших по «редкости» кандидатов досматриваем всегда: второго видно
+# быть обязано, иначе правило маржи перестанет отличать однозначную пару от
+# спорной.
+_KEEP_TOP = 3
+# Доля общих триграмм, ниже которой схожесть `_pair` уже не может
+# дать интересующего порога; и доля веса лучшего кандидата, ниже
+# которой досматривать нечего. Оба подобраны измерением (см. тест).
+_TRIGRAM_FLOOR = 0.22
+_VOTE_FLOOR = 0.25
+
+
+def _bucket_weights(index: dict) -> dict:
+    """Вес бакета = 1 / число имён в нём: «прокшино» информативнее, чем «парк»."""
+    return {b: 1.0 / len(lst) for b, lst in index.items() if lst}
+
+
+def _trigram_index(pool: dict) -> dict:
+    """Триграмма фонетической строки → имена. Нужно для гарантии полноты."""
+    idx: dict = {}
+    for key, x in pool.items():
+        for t in set(_trigrams(x.phon)):
+            idx.setdefault(t, set()).add(key)
+    return idx
+
+
+def candidates(x: "Name", pool: dict, index: dict, weights: dict | None = None,
+               tri: dict | None = None) -> dict:
+    """Подмножество пула, которое МОЖЕТ быть похоже на x.
+
+    Полнота важнее экономии: в выборку попадают
+      a) имена с сильным признаком (точная, склеенная, фонетическая форма,
+         скелет, общая цифра) — они смотрятся всегда;
+      b) имена, разделяющие с x не менее трети его триграмм — это нижняя граница
+         схожести, ниже которой `_pair` не даёт ничего интересующего `ranked`;
+      c) лучшие по редкости общих слов (на случай опечаток в середине слова);
+      d) при коротком имени — весь пул.
+    """
+    if not x.phon or len(x.phon) <= _SHORT_PHON:
+        return pool
+    weights = weights or _bucket_weights(index)
+    tri = tri if tri is not None else _trigram_index(pool)
+
+    strong, votes = set(), {}
+    for b in _buckets(x):
+        lst = index.get(b)
+        if not lst:
+            continue
+        w = weights.get(b, 0.0)
+        if b[:2] in _STRONG_PREFIXES:
+            strong.update(lst)
+        for k in lst:
+            votes[k] = votes.get(k, 0.0) + w
+    strong.discard(x.norm)
+
+    # (b) гарантия по общему числу триграмм
+    mine = set(_trigrams(x.phon))
+    # 0,22, а не треть: с третьей потерялись 118 вторых кандидатов со схожестью
+    # 0,5–0,7 — их _pair считает по переставленным словам, а такие имена делят
+    # меньше триграмм, чем «похожих на треть».
+    need = max(2, int(len(mine) * _TRIGRAM_FLOOR))
+    overlap: dict = {}
+    for t in mine:
+        for k in tri.get(t, ()):
+            overlap[k] = overlap.get(k, 0) + 1
+    keep = set(strong)
+    keep.update(k for k, n in overlap.items() if n >= need and k != x.norm)
+
+    ranked_keys = sorted(((v, k) for k, v in votes.items() if k != x.norm),
+                         reverse=True)
+    if ranked_keys:
+        threshold = ranked_keys[0][0] * _VOTE_FLOOR
+        keep.update(k for v, k in ranked_keys if v >= threshold)
+        keep.update(k for v, k in ranked_keys[:_KEEP_TOP])
+    keep.discard(x.norm)
+    if not keep:
+        return {}
+    return {k: pool[k] for k in keep if k in pool}
+
+
 def auto_aliases(left_names, right_names, *, min_score: float = 0.9,
                  existing: dict | None = None, margin: float = 0.05,
                  left_counts: dict | None = None, right_counts: dict | None = None,
-                 count_tol: float = 0.15) -> dict:
+                 count_tol: float = 0.15,
+                 block: bool = True) -> dict:
     """Автосопоставление названий из двух источников.
 
     Возвращает {"aliases": {ключ_слева: ключ_справа},
@@ -300,8 +543,16 @@ def auto_aliases(left_names, right_names, *, min_score: float = 0.9,
             return None
         return min(cl, cr) / max(cl, cr)
 
-    def ranked(x: Name, pool: dict) -> list:
+    l_index = build_index(only_l) if block else None
+    r_index = build_index(only_r) if block else None
+    l_weights = _bucket_weights(l_index) if block else None
+    r_weights = _bucket_weights(r_index) if block else None
+    l_tri = _trigram_index(only_l) if block else None
+    r_tri = _trigram_index(only_r) if block else None
+
+    def ranked(x: Name, pool: dict, index=None, weights=None, tri=None) -> list:
         res = []
+        pool = candidates(x, pool, index, weights, tri) if index is not None else pool
         for k, y in pool.items():
             if (abs(len(x.lat) - len(y.lat)) > max(len(x.lat), len(y.lat)) * 0.5
                     and x.phon != y.phon and not y.lat.startswith(x.lat)
@@ -312,8 +563,8 @@ def auto_aliases(left_names, right_names, *, min_score: float = 0.9,
                 res.append((s, k, why))
         return sorted(res, reverse=True)
 
-    fwd = {k: ranked(x, only_r) for k, x in only_l.items()}
-    back = {k: ranked(y, only_l) for k, y in only_r.items()}
+    fwd = {k: ranked(x, only_r, r_index, r_weights, r_tri) for k, x in only_l.items()}
+    back = {k: ranked(y, only_l, l_index, l_weights, l_tri) for k, y in only_r.items()}
 
     def strong_ok(cands, lk_or_rk_back=False):
         s1 = cands[0][0]
@@ -374,6 +625,8 @@ def explain(raw) -> dict:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     args = sys.argv[1:]
     if not args:
         print(__doc__)

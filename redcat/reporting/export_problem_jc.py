@@ -111,7 +111,7 @@ def main() -> int:
         print("  ✅ Маппинг цен согласован (или вид определить не удалось).")
         print()
 
-    problems, discounts = collect(
+    problems, discounts, failed = collect(
         sources, args.threshold, specs,
         args.rows_tolerance, args.area_tolerance)
 
@@ -126,7 +126,7 @@ def main() -> int:
     write_csv(discounts, disc_path, args.keep_source_key)
     write_markdown(problems, discounts, md_path, args.threshold,
                    args.rows_tolerance, args.area_tolerance,
-                   sources, mapping_warns)
+                   sources, mapping_warns, failed=failed)
 
     print(f"  📄 CSV проблем:      {csv_path}")
     print(f"  📝 Markdown:         {md_path}")
@@ -138,6 +138,10 @@ def main() -> int:
 
     if problems:
         print_table(problems, top=args.top, title="🔧 ПРОБЛЕМЫ:")
+    elif failed:
+        print(f"  ⚠️  Сверка не выполнена для {len(failed)} источника(ов): "
+              f"{', '.join(k for k, _ in failed)}")
+        print("  Результат неполный — «проблем нет» утверждать нельзя.")
     else:
         print("  ✅ Проблем не найдено.")
     print()
@@ -151,4 +155,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     sys.exit(main())

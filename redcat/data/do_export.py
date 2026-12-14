@@ -10,13 +10,33 @@ from redcat.data.do_core import DataError, INTERNAL_TABLES, _columns, _flat, _sa
 # ──────────────────────────────────────────────────────────────
 #  ЭКСПОРТ
 # ──────────────────────────────────────────────────────────────
+# Ячейки, которые Excel/WPS пытается ВЫЧИСЛИТЬ при открытии CSV. Значения
+# приходят из внешних источников, поэтому «=HYPERLINK(...)» в названии ЖК —
+# это не данные, а атака на того, кто выгрузку откроет.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value):
+    """Нейтрализует формулы в текстовых ячейках выгрузки.
+
+    Правило по типу, а не по содержимому: настоящие числа (int/float) из базы
+    остаются числами — Excel их и должен показывать как числа. А строка,
+    начинающаяся с =, +, -, @, табуляции или CR, получает адресный префикс `'`:
+    Excel воспринимает такую ячейку как текст и не вычисляет её. Данные при
+ этом не теряются — префикс виден только в строке формул.
+    """
+    if isinstance(value, str) and value[:1] in FORMULA_PREFIXES:
+        return "'" + value
+    return value
+
+
 def to_csv(rows, columns) -> str:
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore",
                             delimiter=";")
     writer.writeheader()
     for r in rows:
-        writer.writerow({c: _flat(r.get(c)) for c in columns})
+        writer.writerow({c: csv_safe(_flat(r.get(c))) for c in columns})
     return buf.getvalue()
 
 

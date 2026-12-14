@@ -27,30 +27,34 @@ def _csv_dedupe_idents(names: list) -> list:
     return out
 
 
+# Разрешённые записи числа. int()/float() от Python принимают куда больше:
+# «12_345» (подчёркивание как разделитель) и «nan»/«inf». Из-за этого колонка
+# идентификаторов вида 12_345 получала тип INTEGER и при записи теряла
+# подчёркивание — в базу ложилось число, которого в файле не было, а «nan»
+# становился REAL-колонкой, SQLite же хранит NULL вместо NaN: значение
+# исчезало. Тип выбирается только по полностью числовой записи.
+_INT_RE = re.compile(r"[+-]?\d+")
+_REAL_RE = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)")
+
+
+def _is_int_text(value) -> bool:
+    return bool(_INT_RE.fullmatch(str(value).strip()))
+
+
+def _is_real_text(value) -> bool:
+    """Число с точкой или запятой. Целое тоже проходит — REAL колонка её примет."""
+    return bool(_REAL_RE.fullmatch(str(value).strip().replace(",", ".")))
+
+
 def _csv_sniff_type(sample: list) -> str:
     """INTEGER/REAL/TEXT по образцу значений — чтобы загруженная колонка
     вела себя как собранная через API: сортировалась как число, попадала
     в распределения и выбросы, а не оставалась непрозрачным текстом."""
     if not sample:
         return "TEXT"
-
-    def is_int(v):
-        try:
-            int(str(v).strip())
-            return True
-        except (TypeError, ValueError):
-            return False
-
-    def is_float(v):
-        try:
-            float(str(v).strip().replace(",", "."))
-            return True
-        except (TypeError, ValueError):
-            return False
-
-    if all(is_int(v) for v in sample):
+    if all(_is_int_text(v) for v in sample):
         return "INTEGER"
-    if all(is_float(v) for v in sample):
+    if all(_is_real_text(v) for v in sample):
         return "REAL"
     return "TEXT"
 
@@ -59,15 +63,12 @@ def _csv_convert(value, sql_type):
     if value is None or value == "":
         return None
     if sql_type == "INTEGER":
-        try:
-            return int(str(value).strip())
-        except ValueError:
-            return None
+        # то, что не является числом целиком, НЕ приводится: «12_345» должен
+        # остаться текстом, а не тихо превратиться в 12345
+        return int(str(value).strip()) if _is_int_text(value) else None
     if sql_type == "REAL":
-        try:
-            return float(str(value).strip().replace(",", "."))
-        except ValueError:
-            return None
+        text = str(value).strip().replace(",", ".")
+        return float(text) if _is_real_text(value) else None
     return value
 
 

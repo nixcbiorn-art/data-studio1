@@ -14,8 +14,71 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import contextlib
 import sqlite3
 from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+
+# ──────────────────────────────────────────────────────────────
+#  УЧЁТ НЕУДАЧ ЧТЕНИЯ
+# ──────────────────────────────────────────────────────────────
+# Пустой список от load_completeness_history() значит «строк нет» ТОЛЬКО
+# тогда, когда в _READ_ERRORS нет записи про этот источник. Иначе «базу не
+# открыли», «файл побит» и «запусков ещё не было» неразличимы — а первая
+# из них выглядит как благополучие. Тот же договор, что в web_data.
+_READ_ERRORS: dict = {}
+
+
+class ReadError(RuntimeError):
+    """Чтение невозможно, и причина уже названа в read_errors()."""
+
+
+# Текст исхода для режима «только посмотреть»: общая метка библиотеки и CLI,
+# чтобы предпросмотр и запись не разошлись в формулировках.
+WOULD_BACKFILL = "была бы записана (dry-run)"
+
+
+def read_errors() -> dict:
+    """Копия журнала неудач чтения: ключ — «вид:источник», значение — причина."""
+    return dict(_READ_ERRORS)
+
+
+def _note_failure(key: str, exc: Exception, db_path, subject: str | None = None):
+    path = Path(db_path)
+    label = f"{subject}, " if subject else ""
+    _READ_ERRORS[key] = (f"{label}база «{path.name}» не читается — "
+                         f"{type(exc).__name__}: {exc}")
+    logging.warning("%s: %s", key, _READ_ERRORS[key])
+
+
+def _clear_failure(key: str):
+    _READ_ERRORS.pop(key, None)
+
+
+def _read(db_path, sql: str, args, key: str, subject: str | None = None):
+    """Запрос к базе в режиме только-для-чтения с честной ошибкой.
+
+    None — читать не удалось, причина уже в read_errors(). [] — прочитали
+    успешно, но строк нет. Файла базы нет — «прогонов ещё не было», это
+    пустота без причины.
+    """
+    if not Path(db_path).exists():
+        _clear_failure(key)
+        return []
+    try:
+        with contextlib.closing(
+                sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
+            return conn.execute(sql, args).fetchall()
+    except sqlite3.Error as e:
+        if "no such table" in str(e).lower():
+            # Пустая, но живая база: таблицу создаст первый же прогон.
+            _clear_failure(key)
+            return []
+        _note_failure(key, e, db_path, subject)
+    return None
 
 
 def _type_name(v):
@@ -40,7 +103,14 @@ def profile(rows, sample_limit=5000) -> dict:
     if not rows:
         return {"row_count": 0, "columns": {}}
 
-    sample = rows if len(rows) <= sample_limit else rows[:sample_limit]
+    if len(rows) <= sample_limit:
+        sample = rows
+    else:
+        # Первые 5000 строк — не выборка, а сдвиг: выгрузка часто
+        # отсортирована, и головной кусок представляет одного ЖК/застройщика/
+        # ценовой сегмент. Берём случайную выборку с фиксированным
+        # зерном (повторяемость важнее криптографии).
+        sample = random.Random(42).sample(list(rows), sample_limit)
     columns = {}
     all_keys = set()
     for r in sample:
@@ -102,25 +172,32 @@ def compare_profiles(old_profile, new_profile, source, fill_drop_pct=15.0):
     for col in sorted(set(old_cols) & set(new_cols)):
         old_c, new_c = old_cols[col], new_cols[col]
 
-        drop = old_c["fill_rate"] - new_c["fill_rate"]
-        if drop >= fill_drop_pct:
-            issues.append({
-                "source": source, "kind": "fill_rate_drop",
-                "severity": "critical" if new_c["fill_rate"] < 50 else "warning",
-                "entity": col, "metric": col, "value": new_c["fill_rate"],
-                "expected": old_c["fill_rate"], "deviation": round(-drop, 2),
-                "message": f"Заполненность поля «{col}» упала с "
-                           f"{old_c['fill_rate']:.1f}% до {new_c['fill_rate']:.1f}%.",
-            })
+        # .get с дефолтом: старые payload профилей могли быть записаны без
+        # fill_rate/dominant_type — KeyError вал весь шаг анализа целиком.
+        old_fill = old_c.get("fill_rate")
+        new_fill = new_c.get("fill_rate")
+        if old_fill is not None and new_fill is not None:
+            drop = old_fill - new_fill
+            if drop >= fill_drop_pct:
+                issues.append({
+                    "source": source, "kind": "fill_rate_drop",
+                    "severity": "critical" if new_fill < 50 else "warning",
+                    "entity": col, "metric": col, "value": new_fill,
+                    "expected": old_fill, "deviation": round(-drop, 2),
+                    "message": f"Заполненность поля «{col}» упала с "
+                               f"{old_fill:.1f}% до {new_fill:.1f}%.",
+                })
 
-        if old_c["dominant_type"] != new_c["dominant_type"] and \
-                "empty" not in (old_c["dominant_type"], new_c["dominant_type"]):
+        old_type = old_c.get("dominant_type")
+        new_type = new_c.get("dominant_type")
+        if old_type and new_type and old_type != new_type and \
+                "empty" not in (old_type, new_type):
             issues.append({
                 "source": source, "kind": "type_change", "severity": "warning",
-                "entity": col, "metric": col, "value": new_c["dominant_type"],
-                "expected": old_c["dominant_type"], "deviation": None,
+                "entity": col, "metric": col, "value": new_type,
+                "expected": old_type, "deviation": None,
                 "message": f"У поля «{col}» изменился тип данных: "
-                           f"{old_c['dominant_type']} → {new_c['dominant_type']}.",
+                           f"{old_type} → {new_type}.",
             })
 
     old_n, new_n = old_profile.get("row_count", 0), new_profile.get("row_count", 0)
@@ -139,7 +216,7 @@ def compare_profiles(old_profile, new_profile, source, fill_drop_pct=15.0):
 #  ХРАНЕНИЕ ПРОФИЛЕЙ
 # ──────────────────────────────────────────────────────────────
 def init(db_path):
-    with sqlite3.connect(str(db_path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS profiles (
                 source TEXT PRIMARY KEY,
@@ -149,27 +226,47 @@ def init(db_path):
         conn.commit()
 
 
-def save_profile(db_path, source, run_id, prof):
+def save_profile(db_path, source, run_id, prof, spec=None, keep_runs=30):
+    """Пишет последний профиль источника и дописывает ряд в историю.
+
+    История заполненности пишется отсюда, а не из сборщика: save_profile() —
+    единственная точка, через которую профиль попадает в базу, поэтому ни один
+    прогон ряд не пропустит. spec сборщик не передаёт → весов нет, процент =
+    среднее арифметическое по полям с заполненностью ≥ min_fill.
+    """
     init(db_path)
-    with sqlite3.connect(str(db_path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO profiles (source, run_id, payload) VALUES (?,?,?)",
             (source, run_id, json.dumps(prof, ensure_ascii=False, default=str)),
         )
         conn.commit()
 
+    ts = datetime.now().isoformat(timespec="seconds")
+    save_completeness_history(db_path, source, run_id, ts, prof, spec=spec)
+    prune_completeness_history(db_path, keep_runs=keep_runs)
+
 
 def load_profile(db_path, source):
-    try:
-        init(db_path)
-        with sqlite3.connect(str(db_path)) as conn:
-            row = conn.execute(
-                "SELECT payload FROM profiles WHERE source = ?", (source,)
-            ).fetchone()
-        return json.loads(row[0]) if row else None
-    except (sqlite3.Error, json.JSONDecodeError) as e:
-        logging.warning("Не удалось прочитать профиль %s: %s", source, e)
+    """Прошлый профиль источника: None — «его нет», причина — в read_errors()."""
+    key = f"profile:{source}"
+    subject = f"профиль «{source}»"
+    rows = _read(db_path, "SELECT payload FROM profiles WHERE source = ?",
+                 (source,), key, subject)
+    if rows is None:
         return None
+    if not rows:
+        _clear_failure(key)
+        return None
+    try:
+        profile = json.loads(rows[0][0])
+    except (json.JSONDecodeError, TypeError) as e:
+        # Побитый payload — это не «профиля нет»: сравнение с прошлым запуском
+        # просто не состоится, и молчать об этом нельзя.
+        _note_failure(key, e, db_path, subject)
+        return None
+    _clear_failure(key)
+    return profile
 
 
 # ──────────────────────────────────────────────────────────────
@@ -198,7 +295,7 @@ def _field_kind(field, spec):
 
 
 def init_completeness_history(db_path):
-    with sqlite3.connect(str(db_path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS completeness_history (
                 source TEXT, run_id INTEGER, ts TEXT,
@@ -214,6 +311,26 @@ def init_completeness_history(db_path):
         conn.commit()
 
 
+def overall_from_profile(prof, spec=None, min_fill=5.0):
+    """Взвешенный процент заполненности по профилю — та же формула, что в записи.
+
+    Вынесено, чтобы dry-run показывал ровно то число, которое потом попадёт в
+    историю: два разных подсчёта в «посмотреть» и «сделать» разошлись бы
+    незаметно.
+    """
+    cols = (prof or {}).get("columns") or {}
+    relevant = {f: c for f, c in cols.items() if c.get("fill_rate", 0) >= min_fill}
+    if not relevant:
+        return None
+    weights = [_COMPLETENESS_WEIGHTS[_field_kind(f, spec)] for f in relevant]
+    filled = [_COMPLETENESS_WEIGHTS[_field_kind(f, spec)] * c["fill_rate"] / 100
+              for f, c in relevant.items()]
+    total_w = sum(weights)
+    if not total_w:
+        return None
+    return round(100 * sum(filled) / total_w, 2)
+
+
 def save_completeness_history(db_path, source, run_id, ts, prof, spec=None,
                               min_fill=5.0):
     """Пишет взвешенную заполненность и разбивку по полям в историю запусков.
@@ -225,19 +342,11 @@ def save_completeness_history(db_path, source, run_id, ts, prof, spec=None,
     cols = (prof or {}).get("columns") or {}
     if not cols:
         return
-    relevant = {f: c for f, c in cols.items() if c.get("fill_rate", 0) >= min_fill}
-    overall_pct = None
-    if relevant:
-        weights = [_COMPLETENESS_WEIGHTS[_field_kind(f, spec)] for f in relevant]
-        filled = [_COMPLETENESS_WEIGHTS[_field_kind(f, spec)] * c["fill_rate"] / 100
-                  for f, c in relevant.items()]
-        total_w = sum(weights)
-        if total_w:
-            overall_pct = round(100 * sum(filled) / total_w, 2)
+    overall_pct = overall_from_profile(prof, spec, min_fill)
 
     init_completeness_history(db_path)
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO completeness_history "
                 "(source, run_id, ts, overall_pct, fields_total) VALUES (?,?,?,?,?)",
@@ -249,13 +358,22 @@ def save_completeness_history(db_path, source, run_id, ts, prof, spec=None,
                  for f, c in cols.items()])
             conn.commit()
     except sqlite3.Error as e:
-        logging.warning("Не удалось записать историю заполненности %s: %s", source, e)
+        key = f"save_history:{source}"
+        _READ_ERRORS[key] = (f"историю заполненности «{source}» не записать — "
+                             f"{type(e).__name__}: {e}")
+        logging.warning("%s: %s", key, _READ_ERRORS[key])
 
 
 def prune_completeness_history(db_path, keep_runs=30):
-    """Удерживает размер истории: хранит только последние N запусков."""
+    """Хранит последние N запусков и убирает строки полей «в никуда».
+
+    Сирые строки остаются, когда запуск есть в field_completeness_history, но
+    исчез из completeness_history (строку запуска удалили, ряд записали до
+    сбоя). DELETE по run_id их не догоняет: они новее cutoff, поэтому нужен
+    отдельный запрос.
+    """
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
             run_ids = [r[0] for r in conn.execute(
                 "SELECT DISTINCT run_id FROM completeness_history "
                 "ORDER BY run_id DESC").fetchall()]
@@ -263,23 +381,56 @@ def prune_completeness_history(db_path, keep_runs=30):
                 cutoff = run_ids[keep_runs - 1]
                 conn.execute("DELETE FROM completeness_history WHERE run_id < ?", (cutoff,))
                 conn.execute("DELETE FROM field_completeness_history WHERE run_id < ?", (cutoff,))
-                conn.commit()
+            conn.execute(
+                "DELETE FROM field_completeness_history WHERE "
+                "(source, run_id) NOT IN (SELECT source, run_id FROM completeness_history)")
+            conn.commit()
+        _clear_failure("prune")
     except sqlite3.Error as e:
-        logging.warning("Не удалось почистить историю заполненности: %s", e)
+        _note_failure("prune", e, db_path)
 
 
 def load_completeness_history(db_path, source, limit=60):
-    """Ряд «взвешенная заполненность по запускам» — для графика динамики."""
-    try:
-        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
-            rows = conn.execute(
-                "SELECT run_id, ts, overall_pct, fields_total "
-                "FROM completeness_history WHERE source = ? "
-                "ORDER BY run_id DESC LIMIT ?", (source, limit)).fetchall()
-        return [{"run_id": r[0], "ts": r[1], "overall_pct": r[2],
-                 "fields_total": r[3]} for r in reversed(rows)]
-    except sqlite3.Error:
+    """Ряд «взвешенная заполненность по запускам» — для графика динамики.
+
+    Пустой список без причины в read_errors() — «запусков ещё не было»;
+    с причиной — «прочитать не удалось». Молчание здесь недопустимо: график
+    с нулём точек выглядит как «всё стабильно».
+    """
+    rows = _read(db_path,
+                 "SELECT run_id, ts, overall_pct, fields_total "
+                 "FROM completeness_history WHERE source = ? "
+                 "ORDER BY run_id DESC LIMIT ?",
+                 (source, int(limit)), f"completeness_history:{source}",
+                 f"история заполненности «{source}»")
+    if rows is None:
         return []
+    _clear_failure(f"completeness_history:{source}")
+    return [{"run_id": r[0], "ts": r[1], "overall_pct": r[2],
+             "fields_total": r[3]} for r in reversed(rows)]
+
+
+def history_row_count(db_path):
+    """Сколько точек в ряду заполненности вообще. None — читать не удалось.
+
+    Нужен, чтобы отличить «истории ещё нет» от «такого источника в истории
+    нет»: нуль точек по опечатке в ключе выглядит для графика ровно так же,
+    как отсутствие запусков, и человек год смотрит в пустоту.
+
+    Различать эти два случая должен читающий, поэтому оба честных нуля —
+    нет файла и нет таблицы — обязаны быть числом 0, а не падением: `_read`
+    возвращает [] и там и там, а `rows[0]` на пустом списке — IndexError и
+    HTTP 500 вместо заметки. None — только настоящий сбой чтения, с причиной
+    в read_errors().
+    """
+    rows = _read(db_path, "SELECT COUNT(*) FROM completeness_history", (),
+                 "history_size", "история заполненности")
+    if rows is None:
+        return None
+    _clear_failure("history_size")
+    if not rows:
+        return 0
+    return int(rows[0][0])
 
 
 def load_field_completeness_trend(db_path, source, runs=10, min_drop=5.0, limit=15):
@@ -289,23 +440,28 @@ def load_field_completeness_trend(db_path, source, runs=10, min_drop=5.0, limit=
     так провал виден, даже если между ними были промежуточные колебания.
     """
     empty = {"trend": [], "runs_compared": 0, "from_run": None, "to_run": None}
-    try:
-        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
-            run_ids = [r[0] for r in conn.execute(
-                "SELECT DISTINCT run_id FROM field_completeness_history "
-                "WHERE source = ? ORDER BY run_id DESC LIMIT ?",
-                (source, runs)).fetchall()]
-            if len(run_ids) < 2:
-                return empty
-            first_run, last_run = min(run_ids), max(run_ids)
-            first = dict(conn.execute(
-                "SELECT field, fill_rate FROM field_completeness_history "
-                "WHERE source = ? AND run_id = ?", (source, first_run)).fetchall())
-            last = dict(conn.execute(
-                "SELECT field, fill_rate FROM field_completeness_history "
-                "WHERE source = ? AND run_id = ?", (source, last_run)).fetchall())
-    except sqlite3.Error:
+    key = f"field_trend:{source}"
+    subject = f"тренд заполненности «{source}»"
+    run_ids = _read(db_path,
+                    "SELECT DISTINCT run_id FROM field_completeness_history "
+                    "WHERE source = ? ORDER BY run_id DESC LIMIT ?",
+                    (source, int(runs)), key, subject)
+    if run_ids is None:
         return empty
+    ids = [r[0] for r in run_ids]
+    if len(ids) < 2:
+        _clear_failure(key)
+        return {**empty, "runs_compared": len(ids)}
+
+    first_run, last_run = min(ids), max(ids)
+    sql = ("SELECT field, fill_rate FROM field_completeness_history "
+           "WHERE source = ? AND run_id = ?")
+    first_rows = _read(db_path, sql, (source, first_run), key, subject)
+    last_rows = _read(db_path, sql, (source, last_run), key, subject)
+    if first_rows is None or last_rows is None:
+        return empty
+    _clear_failure(key)
+    first, last = dict(first_rows), dict(last_rows)
 
     trend = []
     for field, new_rate in last.items():
@@ -317,5 +473,70 @@ def load_field_completeness_trend(db_path, source, runs=10, min_drop=5.0, limit=
             trend.append({"field": field, "from": round(old_rate, 1),
                           "to": round(new_rate, 1), "drop": round(drop, 1)})
     trend.sort(key=lambda x: -x["drop"])
-    return {"trend": trend[:limit], "runs_compared": len(run_ids),
+    return {"trend": trend[:limit], "runs_compared": len(ids),
             "from_run": first_run, "to_run": last_run}
+
+
+# ──────────────────────────────────────────────────────────────
+#  ПЕРВАЯ ТОЧКА РЯДА ИЗ УЖЕ СОХРАНЁННЫХ ПРОФИЛЕЙ
+# ──────────────────────────────────────────────────────────────
+def backfill_from_profiles(db_path, overwrite=False, dry_run=False) -> list:
+    """Заносит посчитанное из `profiles` в историю заполненности.
+
+    История появилась позже профилей: прогоны были, а ряд пуст, и график
+    «динамики нет» выглядит как благополучие. Профиль хранится под тем же
+    run_id, под которым запуск попал в таблицу runs, — поэтому точка ряда
+    честная: мы переносим уже вычисленное, а не додумываем прошлое.
+
+    Источник уже имеет строку этого запуска — пропускаем (повторный запуск
+    команды безопасен). dry_run считает те же исходы, но не пишет: два
+    режима идут по одному коду, поэтому «посмотреть» не может разойтись с
+    «сделать». Возврат — список исходов по источнику: overall_pct либо
+    skipped с причиной.
+    """
+    rows = _read(db_path,
+                 "SELECT source, run_id, payload FROM profiles ORDER BY source",
+                 (), "backfill", "профили источников")
+    if rows is None:
+        raise ReadError(read_errors().get("backfill", "профили не прочитаны"))
+
+    outcomes = []
+    for source, run_id, payload in rows:
+        item = {"source": source, "run_id": run_id}
+        if run_id is None:
+            outcomes.append({**item, "skipped": "в профиле не записан run_id"})
+            continue
+        try:
+            prof = json.loads(payload)
+        except (json.JSONDecodeError, TypeError):
+            outcomes.append({**item, "skipped": "профиль не разобран — payload повреждён"})
+            continue
+
+        key = f"backfill:{source}"
+        has_row = _read(db_path,
+                        "SELECT 1 FROM completeness_history "
+                        "WHERE source = ? AND run_id = ? LIMIT 1",
+                        (source, run_id), key, f"история заполненности «{source}»")
+        if has_row and not overwrite:
+            _clear_failure(key)
+            outcomes.append({**item, "skipped": "точка этого запуска уже есть"})
+            continue
+        if dry_run:
+            _clear_failure(key)
+            outcomes.append({**item, "overall_pct": overall_from_profile(prof),
+                             "skipped": WOULD_BACKFILL})
+            continue
+
+        ts_rows = _read(db_path, "SELECT started_at FROM runs WHERE run_id = ?",
+                        (run_id,), key, f"запуск {run_id}")
+        ts = ts_rows[0][0] if ts_rows else datetime.now().isoformat(timespec="seconds")
+        save_completeness_history(db_path, source, run_id, ts, prof)
+        save_reason = read_errors().get(f"save_history:{source}")
+        if save_reason:
+            outcomes.append({**item, "skipped": save_reason})
+            continue
+        _clear_failure(key)
+        points = load_completeness_history(db_path, source, limit=500)
+        point = next((p for p in points if p["run_id"] == run_id), {})
+        outcomes.append({**item, "ts": ts, "overall_pct": point.get("overall_pct")})
+    return outcomes

@@ -85,18 +85,60 @@ def _kind(field: str, spec) -> str:
 # ──────────────────────────────────────────────────────────────
 def completeness_by_field(db_path=DATA_DB, table=None,
                           filters=None, match="AND") -> list:
-    """Заполненность каждой колонки таблицы (обёртка над column_stats).
+    """Заполненность каждой колонки таблицы одним проходом по данным.
 
     db_path можно не передавать — по умолчанию reports/redcat_data.db
     рядом с приложением (константа DATA_DB в начале модуля).
+
+    Раньше для каждой колонки запускался отдельный column_stats — то есть
+    полный SCAN таблицы на колонку (N+1). Теперь схема читается один раз
+    (PRAGMA table_info через dataops.columns), и один SELECT считает
+    всего/пусто/уникальных/мин/макс по всем колонкам за один проход.
+    median/p25/p75 здесь не нужны для заполненности, поэтому не считаются
+    (по одной колонке их по-прежнему отдаёт dataops.column_stats()).
     """
     cols = dataops.columns(db_path, table)
+    if not cols:
+        return []
+    num_types = ("INT", "REAL", "NUM", "FLOA", "DOUB")
+    parts = ["COUNT(*) AS total"]
+    for idx, c in enumerate(cols):
+        ident = f'"{dataops._safe_ident(c["name"])}"'
+        if any(t in (c["type"] or "") for t in num_types):
+            num = ident
+        else:
+            # тот же числовой вариант, что в do_core._col_sql: API отдаёт
+            # числа строками вида «12 500 000»
+            num = (f"CAST(REPLACE(REPLACE(REPLACE(CAST({ident} AS TEXT),"
+                   f" char(160), ''), ' ', ''), ',', '.') AS REAL)")
+        parts.append(
+            f"SUM(CASE WHEN {ident} IS NULL OR TRIM(CAST({ident} AS TEXT))='' "
+            f"THEN 1 ELSE 0 END) AS e{idx}")
+        parts.append(f"COUNT(DISTINCT {ident}) AS u{idx}")
+        parts.append(f"MIN({num}) AS mn{idx}")
+        parts.append(f"MAX({num}) AS mx{idx}")
+    with dataops.connect_ro(db_path) as conn:
+        where, args = dataops.build_where(conn, table, filters or [], match)
+        sql = (f"SELECT {', '.join(parts)} "
+               f"FROM \"{dataops._safe_ident(table)}\" {where}")
+        row = conn.execute(sql, args).fetchone()
+
+    total = row["total"] or 0
     out = []
-    for c in cols:
-        s = dataops.column_stats(db_path, table, c["name"], filters, match)
-        s["kind"] = _kind(c["name"],
-                          None)  # kind подставит вызывающий, где есть spec
-        out.append(s)
+    for idx, c in enumerate(cols):
+        empty = row[f"e{idx}"] or 0
+        mn, mx = row[f"mn{idx}"], row[f"mx{idx}"]
+        out.append({
+            "field": c["name"], "total": total, "empty": empty,
+            "fill_rate": round(100 * (total - empty) / total, 2) if total else 0,
+            "unique": row[f"u{idx}"],
+            # числовая сводка считается «в лоб» только если в колонке есть
+            # хотя бы одно число; для текстовых колонок min/max = None
+            "numeric": mn is not None,
+            "min": mn, "max": mx,
+            "avg": None, "median": None, "p25": None, "p75": None,
+            "kind": _kind(c["name"], None),  # kind подставит вызывающий, где есть spec
+        })
     return out
 
 
@@ -283,6 +325,8 @@ def completeness_by_group(db_path=DATA_DB, table=None, spec=None,
 #  Запуск вручную: python -m redcat.quality.completeness [--table ...] [--group ...]
 # ──────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    from redcat.core import safe_stdout
+    safe_stdout.enable()
     import argparse
     import sys
 

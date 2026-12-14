@@ -77,10 +77,16 @@ def _looks_deterministic(body: str) -> bool:
 def fetch_pages(base_url, session, spec, label="", max_pages=100000,
                 treat_as_complete=True):
     """Синхронный обход пагинации. Возвращает (записи, incomplete, total)."""
-    url = _set_query_param(
-        _set_query_param(base_url, spec.page_size_param, spec.page_size),
-        spec.page_number_param,
-        0 if "offset" in (spec.page_number_param or "").lower() else 1)
+    # Пустые имена page-параметров = источник сам несёт пагинацию в URL
+    # (напр. JSON-параметр pagination у Etalon или template у show-apartments) —
+    # ничего не дописываем, чтобы не плодить игнорируемые page[size]/page[number].
+    url = base_url
+    if spec.page_size_param:
+        url = _set_query_param(url, spec.page_size_param, spec.page_size)
+    if spec.page_number_param:
+        url = _set_query_param(
+            url, spec.page_number_param,
+            0 if "offset" in (spec.page_number_param or "").lower() else 1)
     all_data, page, incomplete, reported_total = [], 1, False, None
     seen_ids, stalled, visited, capped = set(), False, set(), False
 
@@ -88,7 +94,7 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
     while url and page <= max_pages:
         if url in visited:
             logging.warning("[%s] повтор адреса страницы — обход остановлен: %s",
-                            label, url)
+                            label, src.mask_url_secrets(url))
             break
         visited.add(url)
 
@@ -102,8 +108,11 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
                     incomplete = True
                     data = None
                     break
+                # В текстах сетевых исключений requests/aiohttp URL
+                # источника печатается целиком — маскируем секрет-сегменты.
                 logging.warning("[%s] стр.%d попытка %d/%d: %s",
-                                label, page, attempt, MAX_RETRIES, raw["error"])
+                                label, page, attempt, MAX_RETRIES,
+                                src.mask_url_secrets(str(raw["error"])))
                 if attempt < MAX_RETRIES:
                     time.sleep(RETRY_DELAY_SEC * attempt)
                 else:
@@ -157,6 +166,11 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
         if not isinstance(items, list):
             logging.warning("[%s] стр.%d: в ответе нет списка записей.",
                             label, page)
+            # Это поломка спеки (data_path, форма ответа), а не честная пустота:
+            # без пометки прогон был бы зелёным с нулём записей.
+            print(f"\n  ❌ [{label}] стр.{page}: в ответе нет списка записей — "
+                  f"проверьте data_path в конфиге источника.")
+            incomplete = True
             break
         if page > 1 and not items:
             break
@@ -180,6 +194,16 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
         if reported_total is None:
             reported_total = find_total(data.get("raw") if isinstance(data, dict) else data,
                                         spec)
+        if reported_total is not None and not isinstance(reported_total, int):
+            # Парсеры обязаны отдавать число (`sources._as_total`), но это
+            # единственное место, где не-число в `total` роняет ВЕСЬ прогон на
+            # сравнении `len(собранного) < total` — 21.10.2026 CRM-лента
+            # парсинга уронила так сбор, шедший полчаса. Словарь в total =
+            # «мы не знаем полноту», а не «данных нет»: говорим вслух и
+            # продолжаем, иначе молчание выглядело бы как успех.
+            logging.warning("[%s] total пришёл не числом (%s) — полноту сбора "
+                            "не проверяем", label, type(reported_total).__name__)
+            reported_total = None
 
         if spec.max_records and len(all_data) >= spec.max_records:
             del all_data[spec.max_records:]
@@ -201,6 +225,9 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
         print(f"\n  ✂️ [{label}] Срез по настройке max_records: взято первых "
               f"{len(all_data)}{note}.")
         print(f"✅ записей: {len(all_data)} (страниц: {page})")
+        # Дедупликация намеренно НЕ делается здесь: единый слой —
+        # scrape_dedup.dedup_rows ПОСЛЕ normalize (id_field там реально
+        # существует как колонка, и выбирается «самая свежая» строка).
         if treat_as_complete:
             # ПРИМЕНЯЕМ ПРЕПРОЦЕССОР: единый для всех источников,
             # включая те, что без split_param. Раньше он вызывался
@@ -208,17 +235,6 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
             if getattr(spec, 'preprocess', None) and spec.preprocess in src.PREPROCESSORS:
                 all_data = src.PREPROCESSORS[spec.preprocess](
                     {'items': all_data}, None)
-            # ДЕДУП: API отдаёт один лот под разными клиент-каналами.
-            if getattr(spec, 'id_field', None):
-                _seen, _uniq = set(), []
-                for _r in all_data:
-                    _rid = _r.get(spec.id_field) if isinstance(_r, dict) else None
-                    if _rid is None:
-                        _uniq.append(_r); continue
-                    _k = str(_rid)
-                    if _k in _seen: continue
-                    _seen.add(_k); _uniq.append(_r)
-                all_data = _uniq
             return all_data, False, len(all_data)
         print(f"  ⚠️ [{label}] аварийный срез — запуск помечен неполным.")
         # ПРИМЕНЯЕМ ПРЕПРОЦЕССОР: единый для всех источников,
@@ -227,17 +243,6 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
         if getattr(spec, 'preprocess', None) and spec.preprocess in src.PREPROCESSORS:
             all_data = src.PREPROCESSORS[spec.preprocess](
                 {'items': all_data}, None)
-        # ДЕДУП: API отдаёт один лот под разными клиент-каналами.
-        if getattr(spec, 'id_field', None):
-            _seen, _uniq = set(), []
-            for _r in all_data:
-                _rid = _r.get(spec.id_field) if isinstance(_r, dict) else None
-                if _rid is None:
-                    _uniq.append(_r); continue
-                _k = str(_rid)
-                if _k in _seen: continue
-                _seen.add(_k); _uniq.append(_r)
-            all_data = _uniq
         return all_data, True, reported_total
 
     if reported_total is not None and len(all_data) < reported_total and not stalled:
@@ -253,17 +258,6 @@ def fetch_pages(base_url, session, spec, label="", max_pages=100000,
     if getattr(spec, 'preprocess', None) and spec.preprocess in src.PREPROCESSORS:
         all_data = src.PREPROCESSORS[spec.preprocess](
             {'items': all_data}, None)
-    # ДЕДУП: API отдаёт один лот под разными клиент-каналами.
-    if getattr(spec, 'id_field', None):
-        _seen, _uniq = set(), []
-        for _r in all_data:
-            _rid = _r.get(spec.id_field) if isinstance(_r, dict) else None
-            if _rid is None:
-                _uniq.append(_r); continue
-            _k = str(_rid)
-            if _k in _seen: continue
-            _seen.add(_k); _uniq.append(_r)
-        all_data = _uniq
     return all_data, incomplete, reported_total
 
 
@@ -278,7 +272,8 @@ async def _fetch_json(url, session, label, page, max_attempts=None, spec=None):
                                 label, page, raw["error"])
                 return None, None, "circuit_open"
             logging.warning("[%s] стр.%d попытка %d/%d: %s",
-                            label, page, attempt, attempts, raw["error"])
+                            label, page, attempt, attempts,
+                            src.mask_url_secrets(str(raw["error"])))
             if attempt < attempts:
                 await asyncio.sleep(RETRY_DELAY_SEC * attempt)
                 continue
